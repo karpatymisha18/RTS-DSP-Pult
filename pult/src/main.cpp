@@ -1,93 +1,215 @@
+#pragma comment(lib, "ws2_32.lib")
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <commctrl.h>
+#include <algorithm>
+#include <cstdint>
 #include <string>
+#include <vector>
+#include <sstream>
+#include <iomanip>
 
 namespace {
-constexpr int BACKEND=1001, HOST=1002, PORT=1003, CONNECT=1004, STATUS=1005, LOG=1006;
-HWND backendBox{}, hostBox{}, portBox{}, statusLabel{}, logBox{}, connectButton{};
-SOCKET activeSocket=INVALID_SOCKET;
-bool connected=false;
+constexpr UINT TIMER_ID=1;
+constexpr int HOST_RTS=1001, PORT_RTS=1002, BTN_RTS=1003, STATUS_RTS=1004;
+constexpr int HOST_OPEN=1011, PORT_OPEN=1012, BTN_OPEN=1013, STATUS_OPEN=1014;
+constexpr int NICK=1020, LOG=1021;
+constexpr UINT WM_SOCKET_RESULT=WM_APP+10;
+
+struct Backend {
+  const wchar_t* name;
+  HWND host{},port{},button{},status{};
+  SOCKET socket=INVALID_SOCKET;
+  bool connecting=false;
+  bool connected=false;
+  std::vector<char> tx;
+  size_t txOffset=0;
+};
+Backend rts{L"RTS DSP"}, openrts{L"OpenRTS"};
+HWND nickname{}, logBox{};
+bool winsockStarted=false;
+
 void Log(const std::wstring& s) {
+  if(!logBox) return;
   int n=GetWindowTextLengthW(logBox);
   SendMessageW(logBox,EM_SETSEL,n,n);
   std::wstring line=s+L"\r\n";
   SendMessageW(logBox,EM_REPLACESEL,FALSE,reinterpret_cast<LPARAM>(line.c_str()));
+  // Keep the diagnostic window bounded.
+  if(GetWindowTextLengthW(logBox)>60000) {
+    SendMessageW(logBox,EM_SETSEL,0,12000);
+    SendMessageW(logBox,EM_REPLACESEL,FALSE,reinterpret_cast<LPARAM>(L""));
+  }
 }
-void Disconnect() {
-  if(activeSocket!=INVALID_SOCKET) { shutdown(activeSocket,SD_BOTH); closesocket(activeSocket); activeSocket=INVALID_SOCKET; }
-  connected=false;
+void SetStatus(Backend& b,const wchar_t* s) { if(b.status) SetWindowTextW(b.status,s); }
+void SetButton(Backend& b,const wchar_t* s) { if(b.button) SetWindowTextW(b.button,s); }
+
+std::wstring ReadText(HWND h) {
+  int n=GetWindowTextLengthW(h);
+  std::wstring s(static_cast<size_t>(n)+1,L'\0');
+  GetWindowTextW(h,s.data(),n+1);
+  s.resize(static_cast<size_t>(n));
+  return s;
 }
-void ConnectTcp() {
-  wchar_t host[256]{}, portText[32]{}, backend[64]{};
-  GetWindowTextW(hostBox,host,255); GetWindowTextW(portBox,portText,31);
-  int p=_wtoi(portText);
-  if(p<1||p>65535) { MessageBoxW(nullptr,L"Вкажіть TCP-порт від 1 до 65535.",L"RTS DSP Pult",MB_ICONWARNING); return; }
-  int index=(int)SendMessageW(backendBox,CB_GETCURSEL,0,0);
-  SendMessageW(backendBox,CB_GETLBTEXT,index,(LPARAM)backend);
-  WSADATA wsa{};
-  if(WSAStartup(MAKEWORD(2,2),&wsa)!=0) { SetWindowTextW(statusLabel,L"Помилка Winsock"); return; }
+void Put16(std::vector<char>& out,uint16_t v) {
+  out.push_back(static_cast<char>(v&0xff));
+  out.push_back(static_cast<char>((v>>8)&0xff));
+}
+void Put32(std::vector<char>& out,uint32_t v) {
+  for(int i=0;i<4;i++) out.push_back(static_cast<char>((v>>(i*8))&0xff));
+}
+std::vector<char> MakeRtsInitialPacket(const std::wstring& rawName) {
+  std::wstring name=rawName.empty()?L"Dispatcher":rawName;
+  if(name.size()>15) name.resize(15);
+  std::vector<char> p;
+  p.reserve(12+name.size()*2);
+  Put16(p,0x4500);
+  Put32(p,static_cast<uint32_t>(12+name.size()*2));
+  Put16(p,101);
+  Put16(p,static_cast<uint16_t>(name.size()));
+  for(wchar_t c:name) Put16(p,static_cast<uint16_t>(c));
+  Put16(p,0);
+  return p;
+}
+void CloseBackend(Backend& b) {
+  if(b.socket!=INVALID_SOCKET) { shutdown(b.socket,SD_BOTH); closesocket(b.socket); }
+  b.socket=INVALID_SOCKET; b.connecting=false; b.connected=false;
+  b.tx.clear(); b.txOffset=0;
+  SetStatus(b,L"Не підключено"); SetButton(b,L"Підключити");
+}
+void ConnectBackend(Backend& b,bool isRts) {
+  if(b.socket!=INVALID_SOCKET) { CloseBackend(b); Log(std::wstring(b.name)+L": з'єднання закрито."); return; }
+  const std::wstring host=ReadText(b.host), portText=ReadText(b.port);
+  wchar_t* end=nullptr; long port=wcstol(portText.c_str(),&end,10);
+  if(host.empty()||!end||*end||port<1||port>65535) {
+    MessageBoxW(nullptr,L"Перевірте адресу та TCP-порт (1–65535).",L"RTS DSP Pult",MB_ICONWARNING); return;
+  }
   addrinfoW hints{}; hints.ai_family=AF_UNSPEC; hints.ai_socktype=SOCK_STREAM; hints.ai_protocol=IPPROTO_TCP;
   addrinfoW* list=nullptr;
-  if(GetAddrInfoW(host,portText,&hints,&list)!=0) {
-    SetWindowTextW(statusLabel,L"Не вдалося знайти адресу"); WSACleanup(); return;
+  if(GetAddrInfoW(host.c_str(),portText.c_str(),&hints,&list)!=0) {
+    SetStatus(b,L"Не вдалося знайти адресу"); return;
   }
   SOCKET s=INVALID_SOCKET;
   for(auto* a=list;a;a=a->ai_next) {
     s=socket(a->ai_family,a->ai_socktype,a->ai_protocol);
     if(s==INVALID_SOCKET) continue;
-    if(connect(s,a->ai_addr,(int)a->ai_addrlen)==0) break;
+    u_long nonblocking=1; ioctlsocket(s,FIONBIO,&nonblocking);
+    int rc=connect(s,a->ai_addr,static_cast<int>(a->ai_addrlen));
+    if(rc==0 || WSAGetLastError()==WSAEWOULDBLOCK || WSAGetLastError()==WSAEINPROGRESS) break;
     closesocket(s); s=INVALID_SOCKET;
   }
   FreeAddrInfoW(list);
-  if(s==INVALID_SOCKET) {
-    SetWindowTextW(statusLabel,L"TCP-підключення не вдалося");
-    Log(std::wstring(L"Помилка TCP: ")+backend+L" "+host+L":"+portText);
-    WSACleanup(); return;
+  if(s==INVALID_SOCKET) { SetStatus(b,L"TCP-підключення не вдалося"); Log(std::wstring(b.name)+L": помилка TCP."); return; }
+  b.socket=s; b.connecting=true; b.connected=false;
+  SetStatus(b,L"Підключення...");
+  SetButton(b,L"Відключити");
+  Log(std::wstring(b.name)+L": встановлюється TCP-з'єднання з "+host+L":"+portText);
+  // The timer completes non-blocking connect and services both independent sockets.
+  (void)isRts;
+}
+void CompleteConnect(Backend& b,bool isRts) {
+  if(!b.connecting||b.socket==INVALID_SOCKET) return;
+  fd_set wr,ex; FD_ZERO(&wr); FD_ZERO(&ex); FD_SET(b.socket,&wr); FD_SET(b.socket,&ex);
+  timeval tv{};
+  int rc=select(0,nullptr,&wr,&ex,&tv);
+  if(rc<=0) return;
+  int err=0; int len=sizeof(err);
+  getsockopt(b.socket,SOL_SOCKET,SO_ERROR,reinterpret_cast<char*>(&err),&len);
+  if(FD_ISSET(b.socket,&ex)||err!=0) {
+    Log(std::wstring(b.name)+L": TCP-помилка "+std::to_wstring(err));
+    CloseBackend(b); return;
   }
-  activeSocket=s; connected=true;
-  SetWindowTextW(statusLabel,L"TCP підключено — лише транспортний тест");
-  SetWindowTextW(connectButton,L"Відключити");
-  Log(std::wstring(L"TCP підключено: ")+backend+L" "+host+L":"+portText);
-  Log(L"Handshake та диспетчерські пакети ще не реалізовані.");
+  if(!FD_ISSET(b.socket,&wr)) return;
+  b.connecting=false; b.connected=true;
+  SetStatus(b,L"TCP підключено");
+  Log(std::wstring(b.name)+L": TCP підключено.");
+  if(isRts) {
+    b.tx=MakeRtsInitialPacket(ReadText(nickname));
+    b.txOffset=0;
+    Log(L"RTS DSP: підготовлено початковий пакет 0x4500, версія 101, ім'я UTF-16 (за декомпільованим клієнтом).");
+  } else {
+    Log(L"OpenRTS: TCP-канал відкрито. Авторизація OpenRTS виконується окремим адаптером; пакет RTS не надсилається.");
+  }
+}
+void ServiceBackend(Backend& b,bool isRts) {
+  if(b.connecting) CompleteConnect(b,isRts);
+  if(!b.connected||b.socket==INVALID_SOCKET) return;
+  while(b.txOffset<b.tx.size()) {
+    int n=send(b.socket,b.tx.data()+b.txOffset,static_cast<int>(b.tx.size()-b.txOffset),0);
+    if(n>0) { b.txOffset+=static_cast<size_t>(n); continue; }
+    int e=WSAGetLastError(); if(e==WSAEWOULDBLOCK) break;
+    Log(std::wstring(b.name)+L": помилка відправлення "+std::to_wstring(e)); CloseBackend(b); return;
+  }
+  if(!b.tx.empty()&&b.txOffset==b.tx.size()) {
+    Log(L"RTS DSP: початковий пакет 0x4500 передано TCP.");
+    b.tx.clear(); b.txOffset=0;
+  }
+  char buf[2048];
+  for(;;) {
+    int n=recv(b.socket,buf,sizeof(buf),0);
+    if(n>0) {
+      std::wostringstream hex; hex<<b.name<<L" RX ("<<n<<L" байт): ";
+      for(int i=0;i<n;i++) hex<<std::hex<<std::uppercase<<std::setw(2)<<std::setfill(L'0')<<(static_cast<unsigned>(static_cast<unsigned char>(buf[i])))<<L' ';
+      Log(hex.str());
+      continue;
+    }
+    if(n==0) { Log(std::wstring(b.name)+L": сервер закрив з'єднання."); CloseBackend(b); return; }
+    int e=WSAGetLastError(); if(e==WSAEWOULDBLOCK) break;
+    Log(std::wstring(b.name)+L": помилка приймання "+std::to_wstring(e)); CloseBackend(b); return;
+  }
+}
+void AddLabel(HWND w,const wchar_t* t,int x,int y,int width) {
+  CreateWindowW(L"STATIC",t,WS_CHILD|WS_VISIBLE,x,y,width,22,w,nullptr,nullptr,nullptr);
+}
+void CreateBackendRow(HWND w,Backend& b,int y,int idHost,int idPort,int idButton,int idStatus,const wchar_t* port) {
+  AddLabel(w,b.name,18,y+4,95);
+  b.host=CreateWindowW(L"EDIT",L"127.0.0.1",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,112,y,180,25,w,(HMENU)idHost,nullptr,nullptr);
+  b.port=CreateWindowW(L"EDIT",port,WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,300,y,65,25,w,(HMENU)idPort,nullptr,nullptr);
+  b.button=CreateWindowW(L"BUTTON",L"Підключити",WS_CHILD|WS_VISIBLE,374,y,112,26,w,(HMENU)idButton,nullptr,nullptr);
+  b.status=CreateWindowW(L"STATIC",L"Не підключено",WS_CHILD|WS_VISIBLE,496,y+4,250,22,w,(HMENU)idStatus,nullptr,nullptr);
 }
 LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
   switch(m) {
   case WM_CREATE:
-    CreateWindowW(L"STATIC",L"Сервер:",WS_CHILD|WS_VISIBLE,18,20,80,24,w,nullptr,nullptr,nullptr);
-    backendBox=CreateWindowW(WC_COMBOBOXW,L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,100,16,270,180,w,(HMENU)BACKEND,nullptr,nullptr);
-    SendMessageW(backendBox,CB_ADDSTRING,0,(LPARAM)L"RTS DSP Server");
-    SendMessageW(backendBox,CB_ADDSTRING,0,(LPARAM)L"OpenRTS Server");
-    SendMessageW(backendBox,CB_SETCURSEL,0,0);
-    CreateWindowW(L"STATIC",L"Адреса:",WS_CHILD|WS_VISIBLE,18,58,80,24,w,nullptr,nullptr,nullptr);
-    hostBox=CreateWindowW(L"EDIT",L"127.0.0.1",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,100,54,180,26,w,(HMENU)HOST,nullptr,nullptr);
-    CreateWindowW(L"STATIC",L"Порт:",WS_CHILD|WS_VISIBLE,292,58,45,24,w,nullptr,nullptr,nullptr);
-    portBox=CreateWindowW(L"EDIT",L"3410",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,340,54,75,26,w,(HMENU)PORT,nullptr,nullptr);
-    connectButton=CreateWindowW(L"BUTTON",L"Підключити (TCP)",WS_CHILD|WS_VISIBLE,100,94,170,32,w,(HMENU)CONNECT,nullptr,nullptr);
-    statusLabel=CreateWindowW(L"STATIC",L"Не підключено",WS_CHILD|WS_VISIBLE,18,142,430,24,w,(HMENU)STATUS,nullptr,nullptr);
-    logBox=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL,18,174,430,190,w,(HMENU)LOG,nullptr,nullptr);
+    AddLabel(w,L"Ім'я диспетчера RTS (до 15 символів):",18,18,260);
+    nickname=CreateWindowW(L"EDIT",L"Dispatcher",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,280,14,205,26,w,(HMENU)NICK,nullptr,nullptr);
+    CreateBackendRow(w,rts,58,HOST_RTS,PORT_RTS,BTN_RTS,STATUS_RTS,L"800");
+    CreateBackendRow(w,openrts,98,HOST_OPEN,PORT_OPEN,BTN_OPEN,STATUS_OPEN,L"800");
+    AddLabel(w,L"Журнал з'єднань і сирих мережевих даних:",18,140,400);
+    logBox=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL,18,166,728,300,w,(HMENU)LOG,nullptr,nullptr);
+    SetTimer(w,TIMER_ID,100,nullptr);
+    Log(L"Пульт RTS DSP + OpenRTS. Сервери підключаються незалежно.");
+    Log(L"RTS: початковий handshake 0x4500 реалізовано за декомпільованим файлом 3; розбір відповіді ще триває.");
     return 0;
   case WM_COMMAND:
-    if(LOWORD(a)==CONNECT) {
-      if(connected) { Disconnect(); WSACleanup(); SetWindowTextW(statusLabel,L"Не підключено"); SetWindowTextW(connectButton,L"Підключити (TCP)"); Log(L"З'єднання закрито."); }
-      else ConnectTcp();
-      return 0;
-    } break;
-  case WM_DESTROY: Disconnect(); WSACleanup(); PostQuitMessage(0); return 0;
+    if(LOWORD(a)==BTN_RTS) { ConnectBackend(rts,true); return 0; }
+    if(LOWORD(a)==BTN_OPEN) { ConnectBackend(openrts,false); return 0; }
+    break;
+  case WM_TIMER:
+    ServiceBackend(rts,true); ServiceBackend(openrts,false); return 0;
+  case WM_DESTROY:
+    KillTimer(w,TIMER_ID); CloseBackend(rts); CloseBackend(openrts);
+    if(winsockStarted) WSACleanup();
+    PostQuitMessage(0); return 0;
   }
   return DefWindowProcW(w,m,a,b);
 }
 }
 int WINAPI wWinMain(HINSTANCE h,HINSTANCE,PWSTR,int show) {
-  INITCOMMONCONTROLSEX c{sizeof(c),ICC_STANDARD_CLASSES}; InitCommonControlsEx(&c);
+  WSADATA data{};
+  if(WSAStartup(MAKEWORD(2,2),&data)!=0) return 1;
+  winsockStarted=true;
+  INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_STANDARD_CLASSES}; InitCommonControlsEx(&cc);
   WNDCLASSW wc{}; wc.lpfnWndProc=Proc; wc.hInstance=h; wc.lpszClassName=L"RTSDSPPultWindow";
-  wc.hCursor=LoadCursorW(nullptr,IDC_ARROW); wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1); RegisterClassW(&wc);
-  HWND w=CreateWindowW(wc.lpszClassName,L"RTS DSP Pult — початковий каркас",WS_OVERLAPPEDWINDOW,
-    CW_USEDEFAULT,CW_USEDEFAULT,490,430,nullptr,nullptr,h,nullptr);
-  if(!w) return 1; ShowWindow(w,show); UpdateWindow(w);
+  wc.hCursor=LoadCursorW(nullptr,IDC_ARROW); wc.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);
+  RegisterClassW(&wc);
+  HWND w=CreateWindowW(wc.lpszClassName,L"RTS DSP + OpenRTS — спільний диспетчерський пульт",
+    WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,780,530,nullptr,nullptr,h,nullptr);
+  if(!w) { WSACleanup(); return 1; }
+  ShowWindow(w,show); UpdateWindow(w);
   MSG msg{}; while(GetMessageW(&msg,nullptr,0,0)>0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
-  return (int)msg.wParam;
+  return static_cast<int>(msg.wParam);
 }
