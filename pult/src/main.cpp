@@ -29,6 +29,9 @@ struct Backend {
   bool connected=false;
   std::vector<char> tx;
   size_t txOffset=0;
+  std::vector<unsigned char> rtsReplyPrefix;
+  bool rtsReplyDecoded=false;
+  std::wstring terminalStatus;
 };
 Backend rts{L"RTS DSP"}, openrts{L"OpenRTS"};
 HWND nickname{}, logBox{};
@@ -80,7 +83,7 @@ void CloseBackend(Backend& b) {
   if(b.socket!=INVALID_SOCKET) { shutdown(b.socket,SD_BOTH); closesocket(b.socket); }
   b.socket=INVALID_SOCKET; b.connecting=false; b.connected=false;
   b.tx.clear(); b.txOffset=0;
-  SetStatus(b,L"Не підключено"); SetButton(b,L"Підключити");
+  SetStatus(b,b.terminalStatus.empty()?L"Не підключено":b.terminalStatus.c_str()); SetButton(b,L"Підключити");
 }
 void ConnectBackend(Backend& b,bool isRts) {
   if(b.socket!=INVALID_SOCKET) { CloseBackend(b); Log(std::wstring(b.name)+L": з'єднання закрито."); return; }
@@ -105,6 +108,7 @@ void ConnectBackend(Backend& b,bool isRts) {
   }
   FreeAddrInfoW(list);
   if(s==INVALID_SOCKET) { SetStatus(b,L"TCP-підключення не вдалося"); Log(std::wstring(b.name)+L": помилка TCP."); return; }
+  b.terminalStatus.clear(); b.rtsReplyPrefix.clear(); b.rtsReplyDecoded=false;
   b.socket=s; b.connecting=true; b.connected=false;
   SetStatus(b,L"Підключення...");
   SetButton(b,L"Відключити");
@@ -156,6 +160,35 @@ void ServiceBackend(Backend& b,bool isRts) {
       std::wostringstream hex; hex<<b.name<<L" RX ("<<n<<L" байт): ";
       for(int i=0;i<n;i++) hex<<std::hex<<std::uppercase<<std::setw(2)<<std::setfill(L'0')<<(static_cast<unsigned>(static_cast<unsigned char>(buf[i])))<<L' ';
       Log(hex.str());
+      // The decompiled client identifies 0x4701..0x4705 as startup/login
+      // outcomes. Decode only the first two RTS response bytes; preserve raw RX.
+      if(isRts && !b.rtsReplyDecoded) {
+        for(int i=0;i<n && b.rtsReplyPrefix.size()<2;i++)
+          b.rtsReplyPrefix.push_back(static_cast<unsigned char>(buf[i]));
+        if(b.rtsReplyPrefix.size()==2) {
+          const uint16_t code=static_cast<uint16_t>(b.rtsReplyPrefix[0]) |
+                              (static_cast<uint16_t>(b.rtsReplyPrefix[1])<<8);
+          const wchar_t* message=nullptr;
+          switch(code) {
+            case 0x4701: message=L"RTS DSP: відмова входу — це ім'я диспетчера вже зайняте."; break;
+            case 0x4702: message=L"RTS DSP: відмова входу — сервер не приймає нових диспетчерів."; break;
+            case 0x4703: message=L"RTS DSP: відмова входу — повторні/дубльовані початкові дані."; break;
+            case 0x4704: message=L"RTS DSP: відмова входу — неочікувана помилка або несумісна версія рушія."; break;
+            case 0x4705: message=L"RTS DSP: відмова входу — несумісний мережевий протокол RTS."; break;
+            default: break;
+          }
+          b.rtsReplyDecoded=true;
+          if(message) {
+            Log(message);
+            b.terminalStatus=message;
+          } else {
+            std::wostringstream unknown;
+            unknown<<L"RTS DSP: невідомий початковий код відповіді 0x"
+                   <<std::hex<<std::uppercase<<std::setw(4)<<std::setfill(L'0')<<code;
+            Log(unknown.str());
+          }
+        }
+      }
       continue;
     }
     if(n==0) { Log(std::wstring(b.name)+L": сервер закрив з'єднання."); CloseBackend(b); return; }
