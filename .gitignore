@@ -1,0 +1,14 @@
+/build/
+/out/
+/cmake-build-*/
+/.vs/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.exe
+*.dll
+*.lib
+*.exp
+*.log
