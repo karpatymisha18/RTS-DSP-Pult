@@ -7,6 +7,8 @@
 #include <commctrl.h>
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <cwchar>
 #include <string>
 #include <vector>
 #include <sstream>
