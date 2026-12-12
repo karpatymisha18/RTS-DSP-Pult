@@ -31,7 +31,9 @@ struct Backend {
   std::vector<char> tx;
   size_t txOffset=0;
   std::vector<unsigned char> rtsReplyPrefix;
+  std::vector<unsigned char> rtsRx;
   bool rtsReplyDecoded=false;
+  bool rtsGreetingDecoded=false;
   std::wstring terminalStatus;
 };
 Backend rts{L"RTS DSP"}, openrts{L"OpenRTS"};
@@ -83,7 +85,7 @@ std::vector<char> MakeRtsInitialPacket(const std::wstring& rawName) {
 void CloseBackend(Backend& b) {
   if(b.socket!=INVALID_SOCKET) { shutdown(b.socket,SD_BOTH); closesocket(b.socket); }
   b.socket=INVALID_SOCKET; b.connecting=false; b.connected=false;
-  b.tx.clear(); b.txOffset=0;
+  b.tx.clear(); b.txOffset=0; b.rtsRx.clear(); b.rtsReplyPrefix.clear(); b.rtsReplyDecoded=false; b.rtsGreetingDecoded=false;
   SetStatus(b,b.terminalStatus.empty()?L"Не підключено":b.terminalStatus.c_str()); SetButton(b,L"Підключити");
 }
 void ConnectBackend(Backend& b,bool isRts) {
@@ -141,6 +143,99 @@ void CompleteConnect(Backend& b,bool isRts) {
     Log(L"OpenRTS: TCP-канал відкрито. Авторизація OpenRTS виконується окремим адаптером; пакет RTS не надсилається.");
   }
 }
+uint16_t Read16LE(const std::vector<unsigned char>& v,size_t p) {
+  return static_cast<uint16_t>(v[p]) | (static_cast<uint16_t>(v[p+1])<<8);
+}
+uint32_t Read32LE(const std::vector<unsigned char>& v,size_t p) {
+  return static_cast<uint32_t>(v[p]) | (static_cast<uint32_t>(v[p+1])<<8) |
+         (static_cast<uint32_t>(v[p+2])<<16) | (static_cast<uint32_t>(v[p+3])<<24);
+}
+std::wstring Utf16LE(const std::vector<unsigned char>& v,size_t p,size_t chars) {
+  std::wstring out; out.reserve(chars);
+  for(size_t i=0;i<chars && p+1<v.size();++i) out.push_back(static_cast<wchar_t>(Read16LE(v,p+i*2)));
+  return out;
+}
+void DecodeRtsStream(Backend& b,const unsigned char* data,size_t count) {
+  b.rtsRx.insert(b.rtsRx.end(),data,data+count);
+  auto& v=b.rtsRx;
+  if(!b.rtsReplyDecoded && v.size()>=2) {
+    const uint16_t code=Read16LE(v,0);
+    const wchar_t* refusal=nullptr;
+    switch(code) {
+      case 0x4701: refusal=L"RTS DSP: відмова входу — це ім'я диспетчера вже зайняте."; break;
+      case 0x4702: refusal=L"RTS DSP: відмова входу — сервер не приймає нових диспетчерів."; break;
+      case 0x4703: refusal=L"RTS DSP: відмова входу — повторні/дубльовані початкові дані."; break;
+      case 0x4704: refusal=L"RTS DSP: відмова входу — неочікувана помилка або несумісна версія рушія."; break;
+      case 0x4705: refusal=L"RTS DSP: відмова входу — несумісний мережевий протокол RTS."; break;
+      default: break;
+    }
+    if(refusal) {
+      Log(refusal); b.terminalStatus=refusal; b.rtsReplyDecoded=true;
+      v.erase(v.begin(),v.begin()+2);
+    } else if(code==0x4600) {
+      if(v.size()>=6) {
+        const uint16_t version=Read16LE(v,2), chars=Read16LE(v,4);
+        const size_t textEnd=6+static_cast<size_t>(chars)*2;
+        if(chars<=4096 && v.size()>=textEnd) {
+          const std::wstring info=Utf16LE(v,6,chars);
+          std::wstring msg=L"RTS DSP: отримано відповідь 0x4600, версія ";
+          msg+=std::to_wstring(version); msg+=L"; дані сервера: "; msg+=info;
+          Log(msg);
+          b.rtsReplyDecoded=true; b.rtsGreetingDecoded=true;
+          size_t p=textEnd;
+          // Observed greeting tail: reserved word, flags, UTF-16 route-key length and key.
+          if(v.size()>=p+6) {
+            const uint16_t reserved=Read16LE(v,p), flags=Read16LE(v,p+2), keyChars=Read16LE(v,p+4);
+            if(keyChars<=256 && v.size()>=p+6+static_cast<size_t>(keyChars)*2) {
+              const std::wstring key=Utf16LE(v,p+6,keyChars);
+              Log(L"RTS DSP 0x4600: ідентифікатор маршруту: "+key+
+                  L"; додаткові поля (поки без інтерпретації): "+std::to_wstring(reserved)+L", "+std::to_wstring(flags));
+              p+=6+static_cast<size_t>(keyChars)*2;
+              if(v.size()>=p+4) {
+                std::wostringstream meta;
+                meta<<L"RTS DSP 0x4600: числові поля сервера: ";
+                for(size_t q=p;q+4<=v.size();q+=4) {
+                  if(q>p) meta<<L", ";
+                  meta<<Read32LE(v,q);
+                }
+                Log(meta.str());
+              }
+            }
+          }
+          v.erase(v.begin(),v.begin()+static_cast<std::ptrdiff_t>(textEnd));
+        }
+      }
+    } else {
+      // Do not classify arbitrary first bytes as a failed login; TCP may split or coalesce frames.
+      return;
+    }
+  }
+  if(!b.rtsReplyDecoded || !b.rtsGreetingDecoded) return;
+  // Observed 0x460A telemetry record: 0A 46, uint32 length=15,
+  // uint32 object id, uint32 value, trailing 0A. Decode only this confirmed shape.
+  for(;;) {
+    size_t pos=v.size();
+    for(size_t i=0;i+6<=v.size();++i) {
+      if(v[i]==0x0A && v[i+1]==0x46 && v[i+2]==0x0F &&
+         v[i+3]==0 && v[i+4]==0 && v[i+5]==0) { pos=i; break; }
+    }
+    if(pos==v.size()) {
+      if(v.size()>14) v.erase(v.begin(),v.end()-14);
+      break;
+    }
+    if(v.size()<pos+15) {
+      if(pos>0) v.erase(v.begin(),v.begin()+static_cast<std::ptrdiff_t>(pos));
+      break;
+    }
+    if(v[pos+14]!=0x0A) {
+      v.erase(v.begin(),v.begin()+static_cast<std::ptrdiff_t>(pos+1));
+      continue;
+    }
+    const uint32_t objectId=Read32LE(v,pos+6), value=Read32LE(v,pos+10);
+    Log(L"RTS DSP 0x460A: об'єкт ID="+std::to_wstring(objectId)+L", значення="+std::to_wstring(value));
+    v.erase(v.begin(),v.begin()+static_cast<std::ptrdiff_t>(pos+15));
+  }
+}
 void ServiceBackend(Backend& b,bool isRts) {
   if(b.connecting) CompleteConnect(b,isRts);
   if(!b.connected||b.socket==INVALID_SOCKET) return;
@@ -161,35 +256,7 @@ void ServiceBackend(Backend& b,bool isRts) {
       std::wostringstream hex; hex<<b.name<<L" RX ("<<n<<L" байт): ";
       for(int i=0;i<n;i++) hex<<std::hex<<std::uppercase<<std::setw(2)<<std::setfill(L'0')<<(static_cast<unsigned>(static_cast<unsigned char>(buf[i])))<<L' ';
       Log(hex.str());
-      // The decompiled client identifies 0x4701..0x4705 as startup/login
-      // outcomes. Decode only the first two RTS response bytes; preserve raw RX.
-      if(isRts && !b.rtsReplyDecoded) {
-        for(int i=0;i<n && b.rtsReplyPrefix.size()<2;i++)
-          b.rtsReplyPrefix.push_back(static_cast<unsigned char>(buf[i]));
-        if(b.rtsReplyPrefix.size()==2) {
-          const uint16_t code=static_cast<uint16_t>(b.rtsReplyPrefix[0]) |
-                              (static_cast<uint16_t>(b.rtsReplyPrefix[1])<<8);
-          const wchar_t* message=nullptr;
-          switch(code) {
-            case 0x4701: message=L"RTS DSP: відмова входу — це ім'я диспетчера вже зайняте."; break;
-            case 0x4702: message=L"RTS DSP: відмова входу — сервер не приймає нових диспетчерів."; break;
-            case 0x4703: message=L"RTS DSP: відмова входу — повторні/дубльовані початкові дані."; break;
-            case 0x4704: message=L"RTS DSP: відмова входу — неочікувана помилка або несумісна версія рушія."; break;
-            case 0x4705: message=L"RTS DSP: відмова входу — несумісний мережевий протокол RTS."; break;
-            default: break;
-          }
-          b.rtsReplyDecoded=true;
-          if(message) {
-            Log(message);
-            b.terminalStatus=message;
-          } else {
-            std::wostringstream unknown;
-            unknown<<L"RTS DSP: невідомий початковий код відповіді 0x"
-                   <<std::hex<<std::uppercase<<std::setw(4)<<std::setfill(L'0')<<code;
-            Log(unknown.str());
-          }
-        }
-      }
+      if(isRts) DecodeRtsStream(b,reinterpret_cast<const unsigned char*>(buf),static_cast<size_t>(n));
       continue;
     }
     if(n==0) { Log(std::wstring(b.name)+L": сервер закрив з'єднання."); CloseBackend(b); return; }
