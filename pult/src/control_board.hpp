@@ -71,9 +71,11 @@ inline void draw(HWND w,HDC dc) {
  if(stationOnly) {
    const auto& name=cachedStations[static_cast<size_t>(selectedStation)];
    for(const auto& rp:route->routePoints) if(rp.station==name) for(const auto& p:rp.points) add(p);
-   if(!(maxX>minX) || !(maxZ>minZ)) {
+   if(minX>maxX || minZ>maxZ) {
      for(const auto& n:route->trackNodes) for(const auto& p:n.points) add(p);
    } else {
+     if(maxX-minX<1.0) { minX-=250.0; maxX+=250.0; }
+     if(maxZ-minZ<1.0) { minZ-=250.0; maxZ+=250.0; }
      // Use the station's longer coordinate as its left-to-right axis. Extend
      // each end to the nearest signal outside the platform/route-point limits.
      const bool alongX=(maxX-minX)>=(maxZ-minZ);
