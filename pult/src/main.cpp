@@ -15,6 +15,7 @@
 #include <iomanip>
 #include "control_board.hpp"
 #include "route_catalog.hpp"
+#include "route_data.hpp"
 
 namespace {
 constexpr UINT TIMER_ID=1;
@@ -40,6 +41,7 @@ struct Backend {
 Backend rts{L"RTS DSP"}, openrts{L"OpenRTS"};
 HWND nickname{}, logBox{}, boardWindow{}, routeCombo{};
 std::vector<route_catalog::Route> availableRoutes;
+route_data::Data activeRouteData;
 bool winsockStarted=false;
 
 void Log(const std::wstring& s) {
@@ -266,6 +268,24 @@ void ServiceBackend(Backend& b,bool isRts) {
     Log(std::wstring(b.name)+L": помилка приймання "+std::to_wstring(e)); CloseBackend(b); return;
   }
 }
+void LoadSelectedRoute(size_t index) {
+  if(index>=availableRoutes.size()) return;
+  const auto& r=availableRoutes[index];
+  Log(L"Вибрано маршрут: "+r.profile+L" / "+r.name);
+  Log(L"Папка: "+r.folder.wstring());
+  if(!r.tdb.empty()) Log(L"TDB: "+r.tdb.wstring());
+  if(!r.trk.empty()) Log(L"TRK: "+r.trk.wstring());
+  if(!r.rtst.empty()) Log(L"RTST: "+r.rtst.wstring());
+  if(r.rtsdb.empty()) { Log(L"RTSDB: файл у папці маршруту не знайдений."); activeRouteData={}; return; }
+  Log(L"RTSDB: "+r.rtsdb.wstring());
+  activeRouteData=route_data::loadRtsdb(r.rtsdb);
+  if(!activeRouteData.loaded) { Log(L"Помилка читання RTSDB: "+activeRouteData.error); return; }
+  Log(L"RTSDB прочитано: RoutePoints="+std::to_wstring(activeRouteData.routePoints.size())+
+      L", TrainRoutes="+std::to_wstring(activeRouteData.trainRoutes.size())+
+      L", TrainPaths="+std::to_wstring(activeRouteData.trainPaths.size())+
+      L", SignalUnits="+std::to_wstring(activeRouteData.signals.size())+
+      L", Junctions="+std::to_wstring(activeRouteData.junctions.size()));
+}
 void RefreshRouteCatalog() {
   availableRoutes=route_catalog::Scan();
   SendMessageW(routeCombo,CB_RESETCONTENT,0,0);
@@ -277,9 +297,7 @@ void RefreshRouteCatalog() {
     SendMessageW(routeCombo,CB_SETCURSEL,0,0);
     const auto& r=availableRoutes.front();
     Log(L"Маршрут із реєстру: "+r.profile+L" / "+r.name);
-    Log(L"ROUTE: "+r.folder.wstring());
-    Log(L"TDB: "+r.tdb.wstring());
-    if(!r.trk.empty()) Log(L"TRK: "+r.trk.wstring());
+    LoadSelectedRoute(0);
   } else {
     Log(L"Маршрути не знайдено. Перевірте профілі Open Rails у HKCU\\Software\\OpenRails\\ORTS\\Folders та теку ROUTES.");
   }
@@ -317,10 +335,7 @@ LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
     if(LOWORD(a)==ROUTE_SELECT && HIWORD(a)==CBN_SELCHANGE) {
       const int index=static_cast<int>(SendMessageW(routeCombo,CB_GETCURSEL,0,0));
       if(index>=0 && static_cast<size_t>(index)<availableRoutes.size()) {
-        const auto& r=availableRoutes[static_cast<size_t>(index)];
-        Log(L"Вибрано маршрут: "+r.profile+L" / "+r.name);
-        Log(L"Папка: "+r.folder.wstring());
-        Log(L"Файл бази колій: "+r.tdb.wstring());
+        LoadSelectedRoute(static_cast<size_t>(index));
       }
       return 0;
     }
