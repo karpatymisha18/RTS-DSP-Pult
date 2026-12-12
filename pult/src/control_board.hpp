@@ -147,7 +147,7 @@ inline void draw(HWND w,HDC dc) {
       L"  Точок RTSDB: "+std::to_wstring(route->routePoints.size()),MUTED,10);
 }
 inline LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
- if(m==WM_PAINT) { PAINTSTRUCT ps{}; HDC dc=BeginPaint(w,&ps); draw(w,dc); EndPaint(w,ps); return 0; }
+ if(m==WM_PAINT) { PAINTSTRUCT ps{}; HDC dc=BeginPaint(w,&ps); draw(w,dc); EndPaint(w,&ps); return 0; }
  if(m==WM_LBUTTONDOWN) {
    const int x=static_cast<int>(static_cast<short>(LOWORD(b))), y=static_cast<int>(static_cast<short>(HIWORD(b)));
    if(y>=40 && y<=70) {
