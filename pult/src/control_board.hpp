@@ -49,7 +49,7 @@ inline std::vector<std::wstring> stationNames() {
 inline void draw(HWND w,HDC dc) {
  RECT r{}; GetClientRect(w,&r); fill(dc,r,BG);
  const int width=r.right,height=r.bottom,top=78,bottom=height-34;
- const int sideWidth=(std::min)(300,(std::max)(240,width/4));
+ const int sideWidth=(std::min)(360,(std::max)(300,width/4));
  const int viewRight=(std::max)(320,width-sideWidth);
  fill(dc,{0,0,width,36},RGB(43,51,54));
  text(dc,12,11,L"КОЛІЙНА СХЕМА СТАНЦІЙ",TEXT,12,true);
@@ -194,7 +194,7 @@ inline LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
    const int x=static_cast<int>(static_cast<short>(LOWORD(b))), y=static_cast<int>(static_cast<short>(HIWORD(b)));
    RECT client{}; GetClientRect(w,&client);
    const int clientWidth=static_cast<int>(client.right);
-   const int panelLeft=clientWidth-(std::min)(300,(std::max)(240,clientWidth/4));
+   const int panelLeft=clientWidth-(std::min)(360,(std::max)(300,clientWidth/4));
    if(x>=panelLeft && y>=88) {
      if(y<static_cast<int>(client.bottom)-210 && !cachedStations.empty()) {
        const int idx=(y-92)/24;
