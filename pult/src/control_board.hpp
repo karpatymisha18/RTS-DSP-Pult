@@ -18,6 +18,8 @@ struct State { int selectedX=-1,selectedY=-1; };
 inline State state;
 inline const route_data::Data* route=nullptr;
 inline std::wstring routeLabel;
+inline int selectedStation=-1;
+inline std::vector<std::wstring> cachedStations;
 inline void SetRoute(const route_data::Data* d,const std::wstring& name) { route=d; routeLabel=name; selectedStation=-1; cachedStations.clear(); }
 inline void line(HDC dc,int x1,int y1,int x2,int y2,COLORREF c,int w=1) {
  HPEN p=CreatePen(PS_SOLID,w,c); auto old=SelectObject(dc,p); MoveToEx(dc,x1,y1,nullptr); LineTo(dc,x2,y2); SelectObject(dc,old); DeleteObject(p);
@@ -43,8 +45,6 @@ inline std::vector<std::wstring> stationNames() {
  for(const auto& r:route->trainRoutes) add(r.station);
  return names;
 }
-inline int selectedStation=-1;
-inline std::vector<std::wstring> cachedStations;
 inline void draw(HWND w,HDC dc) {
  RECT r{}; GetClientRect(w,&r); fill(dc,r,BG);
  const int width=r.right,height=r.bottom,top=78,bottom=height-34;
