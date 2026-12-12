@@ -13,6 +13,7 @@
 #include <vector>
 #include <sstream>
 #include <iomanip>
+#include "control_board.hpp"
 
 namespace {
 constexpr UINT TIMER_ID=1;
@@ -34,7 +35,7 @@ struct Backend {
   std::wstring terminalStatus;
 };
 Backend rts{L"RTS DSP"}, openrts{L"OpenRTS"};
-HWND nickname{}, logBox{};
+HWND nickname{}, logBox{}, boardWindow{};
 bool winsockStarted=false;
 
 void Log(const std::wstring& s) {
@@ -213,8 +214,9 @@ LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
     nickname=CreateWindowW(L"EDIT",L"Dispatcher",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,280,14,205,26,w,(HMENU)NICK,nullptr,nullptr);
     CreateBackendRow(w,rts,58,HOST_RTS,PORT_RTS,BTN_RTS,STATUS_RTS,L"800");
     CreateBackendRow(w,openrts,98,HOST_OPEN,PORT_OPEN,BTN_OPEN,STATUS_OPEN,L"800");
-    AddLabel(w,L"Журнал з'єднань і сирих мережевих даних:",18,140,400);
-    logBox=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL,18,166,728,300,w,(HMENU)LOG,nullptr,nullptr);
+    boardWindow=CreateWindowW(control_board::CLASS_NAME,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,18,140,1228,480,w,nullptr,GetModuleHandleW(nullptr),nullptr);
+    AddLabel(w,L"Журнал з'єднань і сирих мережевих даних:",18,630,500);
+    logBox=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL,18,656,1228,145,w,(HMENU)LOG,nullptr,nullptr);
     SetTimer(w,TIMER_ID,100,nullptr);
     Log(L"Пульт RTS DSP + OpenRTS. Сервери підключаються незалежно.");
     Log(L"RTS: початковий handshake 0x4500 реалізовано за декомпільованим файлом 3; розбір відповіді ще триває.");
@@ -223,6 +225,10 @@ LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
     if(LOWORD(a)==BTN_RTS) { ConnectBackend(rts,true); return 0; }
     if(LOWORD(a)==BTN_OPEN) { ConnectBackend(openrts,false); return 0; }
     break;
+  case WM_SIZE:
+    if(boardWindow) MoveWindow(boardWindow,18,140,LOWORD(b)-36,480,TRUE);
+    if(logBox) MoveWindow(logBox,18,656,LOWORD(b)-36,std::max(80,HIWORD(b)-680),TRUE);
+    return 0;
   case WM_TIMER:
     ServiceBackend(rts,true); ServiceBackend(openrts,false); return 0;
   case WM_DESTROY:
@@ -238,11 +244,12 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,PWSTR,int show) {
   if(WSAStartup(MAKEWORD(2,2),&data)!=0) return 1;
   winsockStarted=true;
   INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_STANDARD_CLASSES}; InitCommonControlsEx(&cc);
+  control_board::Register(h);
   WNDCLASSW wc{}; wc.lpfnWndProc=Proc; wc.hInstance=h; wc.lpszClassName=L"RTSDSPPultWindow";
   wc.hCursor=LoadCursorW(nullptr,IDC_ARROW); wc.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);
   RegisterClassW(&wc);
   HWND w=CreateWindowW(wc.lpszClassName,L"RTS DSP + OpenRTS — спільний диспетчерський пульт",
-    WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,780,530,nullptr,nullptr,h,nullptr);
+    WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1280,850,nullptr,nullptr,h,nullptr);
   if(!w) { WSACleanup(); return 1; }
   ShowWindow(w,show); UpdateWindow(w);
   MSG msg{}; while(GetMessageW(&msg,nullptr,0,0)>0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
