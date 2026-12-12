@@ -193,7 +193,8 @@ inline LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
  if(m==WM_LBUTTONDOWN) {
    const int x=static_cast<int>(static_cast<short>(LOWORD(b))), y=static_cast<int>(static_cast<short>(HIWORD(b)));
    RECT client{}; GetClientRect(w,&client);
-   const int panelLeft=client.right-(std::min)(300,(std::max)(240,client.right/4));
+   const int clientWidth=static_cast<int>(client.right);
+   const int panelLeft=clientWidth-(std::min)(300,(std::max)(240,clientWidth/4));
    if(x>=panelLeft && y>=88) {
      if(y<static_cast<int>(client.bottom)-210 && !cachedStations.empty()) {
        const int idx=(y-92)/24;
