@@ -13,12 +13,15 @@
 #include <vector>
 #include <sstream>
 #include <iomanip>
+#include "control_board.hpp"
+#include "route_catalog.hpp"
+#include "route_data.hpp"
 
 namespace {
 constexpr UINT TIMER_ID=1;
 constexpr int HOST_RTS=1001, PORT_RTS=1002, BTN_RTS=1003, STATUS_RTS=1004;
 constexpr int HOST_OPEN=1011, PORT_OPEN=1012, BTN_OPEN=1013, STATUS_OPEN=1014;
-constexpr int NICK=1020, LOG=1021;
+constexpr int NICK=1020, LOG=1021, ROUTE_SELECT=1030;
 constexpr UINT WM_SOCKET_RESULT=WM_APP+10;
 
 struct Backend {
@@ -30,11 +33,15 @@ struct Backend {
   std::vector<char> tx;
   size_t txOffset=0;
   std::vector<unsigned char> rtsReplyPrefix;
+  std::vector<unsigned char> rtsRx;
   bool rtsReplyDecoded=false;
+  bool rtsGreetingDecoded=false;
   std::wstring terminalStatus;
 };
 Backend rts{L"RTS DSP"}, openrts{L"OpenRTS"};
-HWND nickname{}, logBox{};
+HWND nickname{}, logBox{}, boardWindow{}, routeCombo{}, logLabel{};
+std::vector<route_catalog::Route> availableRoutes;
+route_data::Data activeRouteData;
 bool winsockStarted=false;
 
 void Log(const std::wstring& s) {
@@ -82,7 +89,7 @@ std::vector<char> MakeRtsInitialPacket(const std::wstring& rawName) {
 void CloseBackend(Backend& b) {
   if(b.socket!=INVALID_SOCKET) { shutdown(b.socket,SD_BOTH); closesocket(b.socket); }
   b.socket=INVALID_SOCKET; b.connecting=false; b.connected=false;
-  b.tx.clear(); b.txOffset=0;
+  b.tx.clear(); b.txOffset=0; b.rtsRx.clear(); b.rtsReplyPrefix.clear(); b.rtsReplyDecoded=false; b.rtsGreetingDecoded=false;
   SetStatus(b,b.terminalStatus.empty()?L"Не підключено":b.terminalStatus.c_str()); SetButton(b,L"Підключити");
 }
 void ConnectBackend(Backend& b,bool isRts) {
@@ -130,14 +137,108 @@ void CompleteConnect(Backend& b,bool isRts) {
   }
   if(!FD_ISSET(b.socket,&wr)) return;
   b.connecting=false; b.connected=true;
-  SetStatus(b,L"TCP підключено");
-  Log(std::wstring(b.name)+L": TCP підключено.");
+  SetStatus(b,isRts?L"TCP є; очікується вхід":L"TCP є; протокол не активовано");
+  Log(std::wstring(b.name)+L": TCP-з'єднання встановлено.");
   if(isRts) {
     b.tx=MakeRtsInitialPacket(ReadText(nickname));
     b.txOffset=0;
     Log(L"RTS DSP: підготовлено початковий пакет 0x4500, версія 101, ім'я UTF-16 (за декомпільованим клієнтом).");
   } else {
-    Log(L"OpenRTS: TCP-канал відкрито. Авторизація OpenRTS виконується окремим адаптером; пакет RTS не надсилається.");
+    Log(L"OpenRTS: TCP-канал відкрито, але протокол/авторизація ще не реалізовані; команди керування не надсилаються.");
+  }
+}
+uint16_t Read16LE(const std::vector<unsigned char>& v,size_t p) {
+  return static_cast<uint16_t>(v[p]) | (static_cast<uint16_t>(v[p+1])<<8);
+}
+uint32_t Read32LE(const std::vector<unsigned char>& v,size_t p) {
+  return static_cast<uint32_t>(v[p]) | (static_cast<uint32_t>(v[p+1])<<8) |
+         (static_cast<uint32_t>(v[p+2])<<16) | (static_cast<uint32_t>(v[p+3])<<24);
+}
+std::wstring Utf16LE(const std::vector<unsigned char>& v,size_t p,size_t chars) {
+  std::wstring out; out.reserve(chars);
+  for(size_t i=0;i<chars && p+1<v.size();++i) out.push_back(static_cast<wchar_t>(Read16LE(v,p+i*2)));
+  return out;
+}
+void DecodeRtsStream(Backend& b,const unsigned char* data,size_t count) {
+  b.rtsRx.insert(b.rtsRx.end(),data,data+count);
+  auto& v=b.rtsRx;
+  if(!b.rtsReplyDecoded && v.size()>=2) {
+    const uint16_t code=Read16LE(v,0);
+    const wchar_t* refusal=nullptr;
+    switch(code) {
+      case 0x4701: refusal=L"RTS DSP: відмова входу — це ім'я диспетчера вже зайняте."; break;
+      case 0x4702: refusal=L"RTS DSP: відмова входу — сервер не приймає нових диспетчерів."; break;
+      case 0x4703: refusal=L"RTS DSP: відмова входу — повторні/дубльовані початкові дані."; break;
+      case 0x4704: refusal=L"RTS DSP: відмова входу — неочікувана помилка або несумісна версія рушія."; break;
+      case 0x4705: refusal=L"RTS DSP: відмова входу — несумісний мережевий протокол RTS."; break;
+      default: break;
+    }
+    if(refusal) {
+      Log(refusal); b.terminalStatus=refusal; b.rtsReplyDecoded=true;
+      v.erase(v.begin(),v.begin()+2);
+    } else if(code==0x4600) {
+      if(v.size()>=6) {
+        const uint16_t version=Read16LE(v,2), chars=Read16LE(v,4);
+        const size_t textEnd=6+static_cast<size_t>(chars)*2;
+        if(chars<=4096 && v.size()>=textEnd) {
+          const std::wstring info=Utf16LE(v,6,chars);
+          std::wstring msg=L"RTS DSP: отримано відповідь 0x4600, версія ";
+          msg+=std::to_wstring(version); msg+=L"; дані сервера: "; msg+=info;
+          Log(msg);
+          b.rtsReplyDecoded=true; b.rtsGreetingDecoded=true;
+          SetStatus(b,L"RTS DSP: вхід підтверджено");
+          size_t p=textEnd;
+          // Observed greeting tail: reserved word, flags, UTF-16 route-key length and key.
+          if(v.size()>=p+6) {
+            const uint16_t reserved=Read16LE(v,p), flags=Read16LE(v,p+2), keyChars=Read16LE(v,p+4);
+            if(keyChars<=256 && v.size()>=p+6+static_cast<size_t>(keyChars)*2) {
+              const std::wstring key=Utf16LE(v,p+6,keyChars);
+              Log(L"RTS DSP 0x4600: ідентифікатор маршруту: "+key+
+                  L"; додаткові поля (поки без інтерпретації): "+std::to_wstring(reserved)+L", "+std::to_wstring(flags));
+              p+=6+static_cast<size_t>(keyChars)*2;
+              if(v.size()>=p+4) {
+                std::wostringstream meta;
+                meta<<L"RTS DSP 0x4600: числові поля сервера: ";
+                for(size_t q=p;q+4<=v.size();q+=4) {
+                  if(q>p) meta<<L", ";
+                  meta<<Read32LE(v,q);
+                }
+                Log(meta.str());
+              }
+            }
+          }
+          v.erase(v.begin(),v.begin()+static_cast<std::ptrdiff_t>(textEnd));
+        }
+      }
+    } else {
+      // Do not classify arbitrary first bytes as a failed login; TCP may split or coalesce frames.
+      return;
+    }
+  }
+  if(!b.rtsReplyDecoded || !b.rtsGreetingDecoded) return;
+  // Observed 0x460A telemetry record: 0A 46, uint32 length=15,
+  // uint32 object id, uint32 value, trailing 0A. Decode only this confirmed shape.
+  for(;;) {
+    size_t pos=v.size();
+    for(size_t i=0;i+6<=v.size();++i) {
+      if(v[i]==0x0A && v[i+1]==0x46 && v[i+2]==0x0F &&
+         v[i+3]==0 && v[i+4]==0 && v[i+5]==0) { pos=i; break; }
+    }
+    if(pos==v.size()) {
+      if(v.size()>14) v.erase(v.begin(),v.end()-14);
+      break;
+    }
+    if(v.size()<pos+15) {
+      if(pos>0) v.erase(v.begin(),v.begin()+static_cast<std::ptrdiff_t>(pos));
+      break;
+    }
+    if(v[pos+14]!=0x0A) {
+      v.erase(v.begin(),v.begin()+static_cast<std::ptrdiff_t>(pos+1));
+      continue;
+    }
+    const uint32_t objectId=Read32LE(v,pos+6), value=Read32LE(v,pos+10);
+    Log(L"RTS DSP 0x460A: об'єкт ID="+std::to_wstring(objectId)+L", значення="+std::to_wstring(value));
+    v.erase(v.begin(),v.begin()+static_cast<std::ptrdiff_t>(pos+15));
   }
 }
 void ServiceBackend(Backend& b,bool isRts) {
@@ -160,35 +261,7 @@ void ServiceBackend(Backend& b,bool isRts) {
       std::wostringstream hex; hex<<b.name<<L" RX ("<<n<<L" байт): ";
       for(int i=0;i<n;i++) hex<<std::hex<<std::uppercase<<std::setw(2)<<std::setfill(L'0')<<(static_cast<unsigned>(static_cast<unsigned char>(buf[i])))<<L' ';
       Log(hex.str());
-      // The decompiled client identifies 0x4701..0x4705 as startup/login
-      // outcomes. Decode only the first two RTS response bytes; preserve raw RX.
-      if(isRts && !b.rtsReplyDecoded) {
-        for(int i=0;i<n && b.rtsReplyPrefix.size()<2;i++)
-          b.rtsReplyPrefix.push_back(static_cast<unsigned char>(buf[i]));
-        if(b.rtsReplyPrefix.size()==2) {
-          const uint16_t code=static_cast<uint16_t>(b.rtsReplyPrefix[0]) |
-                              (static_cast<uint16_t>(b.rtsReplyPrefix[1])<<8);
-          const wchar_t* message=nullptr;
-          switch(code) {
-            case 0x4701: message=L"RTS DSP: відмова входу — це ім'я диспетчера вже зайняте."; break;
-            case 0x4702: message=L"RTS DSP: відмова входу — сервер не приймає нових диспетчерів."; break;
-            case 0x4703: message=L"RTS DSP: відмова входу — повторні/дубльовані початкові дані."; break;
-            case 0x4704: message=L"RTS DSP: відмова входу — неочікувана помилка або несумісна версія рушія."; break;
-            case 0x4705: message=L"RTS DSP: відмова входу — несумісний мережевий протокол RTS."; break;
-            default: break;
-          }
-          b.rtsReplyDecoded=true;
-          if(message) {
-            Log(message);
-            b.terminalStatus=message;
-          } else {
-            std::wostringstream unknown;
-            unknown<<L"RTS DSP: невідомий початковий код відповіді 0x"
-                   <<std::hex<<std::uppercase<<std::setw(4)<<std::setfill(L'0')<<code;
-            Log(unknown.str());
-          }
-        }
-      }
+      if(isRts) DecodeRtsStream(b,reinterpret_cast<const unsigned char*>(buf),static_cast<size_t>(n));
       continue;
     }
     if(n==0) { Log(std::wstring(b.name)+L": сервер закрив з'єднання."); CloseBackend(b); return; }
@@ -196,8 +269,52 @@ void ServiceBackend(Backend& b,bool isRts) {
     Log(std::wstring(b.name)+L": помилка приймання "+std::to_wstring(e)); CloseBackend(b); return;
   }
 }
-void AddLabel(HWND w,const wchar_t* t,int x,int y,int width) {
-  CreateWindowW(L"STATIC",t,WS_CHILD|WS_VISIBLE,x,y,width,22,w,nullptr,nullptr,nullptr);
+void LoadSelectedRoute(size_t index) {
+  if(index>=availableRoutes.size()) return;
+  const auto& r=availableRoutes[index];
+  Log(L"Вибрано маршрут: "+r.profile+L" / "+r.name);
+  Log(L"Папка: "+r.folder.wstring());
+  if(!r.tdb.empty()) Log(L"TDB: "+r.tdb.wstring());
+  if(!r.trk.empty()) Log(L"TRK: "+r.trk.wstring());
+  if(!r.rtst.empty()) Log(L"RTST: "+r.rtst.wstring());
+  activeRouteData={};
+  if(!r.rtsdb.empty()) {
+    Log(L"RTSDB: "+r.rtsdb.wstring());
+    activeRouteData=route_data::loadRtsdb(r.rtsdb);
+    if(!activeRouteData.loaded) Log(L"Помилка читання RTSDB: "+activeRouteData.error);
+  } else Log(L"RTSDB: файл у папці маршруту не знайдений.");
+  if(!r.tdb.empty()) {
+    Log(L"Читання геометрії TDB...");
+    if(!route_data::loadTdb(activeRouteData,r.tdb))
+      Log(L"Не вдалося розібрати геометрію TDB.");
+  }
+  Log(L"Дані маршруту: TDB-вузлів="+std::to_wstring(activeRouteData.trackNodes.size())+
+      L", RTSDB-точок="+std::to_wstring(activeRouteData.routePoints.size())+
+      L", маршрутів="+std::to_wstring(activeRouteData.trainRoutes.size())+
+      L", траєкторій="+std::to_wstring(activeRouteData.trainPaths.size())+
+      L", сигналів="+std::to_wstring(activeRouteData.signals.size())+
+      L", стрілок="+std::to_wstring(activeRouteData.junctions.size()));
+  control_board::SetRoute(&activeRouteData,r.name);
+  if(boardWindow) InvalidateRect(boardWindow,nullptr,FALSE);
+}
+void RefreshRouteCatalog() {
+  availableRoutes=route_catalog::Scan();
+  SendMessageW(routeCombo,CB_RESETCONTENT,0,0);
+  for(const auto& r:availableRoutes) {
+    std::wstring label=r.profile+L"  /  "+r.name;
+    SendMessageW(routeCombo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+  }
+  if(!availableRoutes.empty()) {
+    SendMessageW(routeCombo,CB_SETCURSEL,0,0);
+    const auto& r=availableRoutes.front();
+    Log(L"Маршрут із реєстру: "+r.profile+L" / "+r.name);
+    LoadSelectedRoute(0);
+  } else {
+    Log(L"Маршрути не знайдено. Перевірте профілі Open Rails у HKCU\\Software\\OpenRails\\ORTS\\Folders та теку ROUTES.");
+  }
+}
+HWND AddLabel(HWND w,const wchar_t* t,int x,int y,int width) {
+  return CreateWindowW(L"STATIC",t,WS_CHILD|WS_VISIBLE,x,y,width,22,w,nullptr,nullptr,nullptr);
 }
 void CreateBackendRow(HWND w,Backend& b,int y,int idHost,int idPort,int idButton,int idStatus,const wchar_t* port) {
   AddLabel(w,b.name,18,y+4,95);
@@ -211,18 +328,39 @@ LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
   case WM_CREATE:
     AddLabel(w,L"Ім'я диспетчера RTS (до 15 символів):",18,18,260);
     nickname=CreateWindowW(L"EDIT",L"Dispatcher",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,280,14,205,26,w,(HMENU)NICK,nullptr,nullptr);
-    CreateBackendRow(w,rts,58,HOST_RTS,PORT_RTS,BTN_RTS,STATUS_RTS,L"800");
+    CreateBackendRow(w,rts,58,HOST_RTS,PORT_RTS,BTN_RTS,STATUS_RTS,L"3410");
     CreateBackendRow(w,openrts,98,HOST_OPEN,PORT_OPEN,BTN_OPEN,STATUS_OPEN,L"800");
-    AddLabel(w,L"Журнал з'єднань і сирих мережевих даних:",18,140,400);
-    logBox=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL,18,166,728,300,w,(HMENU)LOG,nullptr,nullptr);
+    AddLabel(w,L"Маршрут із реєстру Open Rails / MSTS:",18,136,260);
+    routeCombo=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|CBS_DROPDOWNLIST,280,132,700,300,w,(HMENU)ROUTE_SELECT,nullptr,nullptr);
+    boardWindow=CreateWindowW(control_board::CLASS_NAME,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,18,170,1628,620,w,nullptr,GetModuleHandleW(nullptr),nullptr);
+    logLabel=AddLabel(w,L"Журнал з'єднань і сирих мережевих даних:",18,804,500);
+    logBox=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL,18,830,1628,170,w,(HMENU)LOG,nullptr,nullptr);
     SetTimer(w,TIMER_ID,100,nullptr);
     Log(L"Пульт RTS DSP + OpenRTS. Сервери підключаються незалежно.");
+    RefreshRouteCatalog();
     Log(L"RTS: початковий handshake 0x4500 реалізовано за декомпільованим файлом 3; розбір відповіді ще триває.");
     return 0;
   case WM_COMMAND:
     if(LOWORD(a)==BTN_RTS) { ConnectBackend(rts,true); return 0; }
     if(LOWORD(a)==BTN_OPEN) { ConnectBackend(openrts,false); return 0; }
+    if(LOWORD(a)==ROUTE_SELECT && HIWORD(a)==CBN_SELCHANGE) {
+      const int index=static_cast<int>(SendMessageW(routeCombo,CB_GETCURSEL,0,0));
+      if(index>=0 && static_cast<size_t>(index)<availableRoutes.size()) {
+        LoadSelectedRoute(static_cast<size_t>(index));
+      }
+      return 0;
+    }
     break;
+  case WM_SIZE: {
+    const int clientW=static_cast<int>(LOWORD(b)), clientH=static_cast<int>(HIWORD(b));
+    if(routeCombo) MoveWindow(routeCombo,280,132,std::max(240,clientW-300),300,TRUE);
+    const int boardH=std::max(420,clientH-360);
+    if(boardWindow) MoveWindow(boardWindow,18,170,std::max(500,clientW-36),boardH,TRUE);
+    const int logY=170+boardH+28;
+    if(logLabel) MoveWindow(logLabel,18,logY-24,500,22,TRUE);
+    if(logBox) MoveWindow(logBox,18,logY,std::max(500,clientW-36),std::max(72,clientH-logY-18),TRUE);
+    return 0;
+  }
   case WM_TIMER:
     ServiceBackend(rts,true); ServiceBackend(openrts,false); return 0;
   case WM_DESTROY:
@@ -238,11 +376,12 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,PWSTR,int show) {
   if(WSAStartup(MAKEWORD(2,2),&data)!=0) return 1;
   winsockStarted=true;
   INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_STANDARD_CLASSES}; InitCommonControlsEx(&cc);
+  control_board::Register(h);
   WNDCLASSW wc{}; wc.lpfnWndProc=Proc; wc.hInstance=h; wc.lpszClassName=L"RTSDSPPultWindow";
   wc.hCursor=LoadCursorW(nullptr,IDC_ARROW); wc.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);
   RegisterClassW(&wc);
   HWND w=CreateWindowW(wc.lpszClassName,L"RTS DSP + OpenRTS — спільний диспетчерський пульт",
-    WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,780,530,nullptr,nullptr,h,nullptr);
+    WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1680,1080,nullptr,nullptr,h,nullptr);
   if(!w) { WSACleanup(); return 1; }
   ShowWindow(w,show); UpdateWindow(w);
   MSG msg{}; while(GetMessageW(&msg,nullptr,0,0)>0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
