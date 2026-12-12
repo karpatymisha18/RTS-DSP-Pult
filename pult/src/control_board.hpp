@@ -116,7 +116,7 @@ inline void draw(HWND w,HDC dc) {
    return {static_cast<LONG>(ox+(x-minX)*scale),static_cast<LONG>(oy+(maxZ-z)*scale)};
  };
  for(int x=0;x<viewRight;x+=40) line(dc,x,top,x,bottom,GRID);
- for(int y=top;y<bottom;y+=40) line(dc,0,y,width,y,GRID);
+ for(int y=top;y<bottom;y+=40) line(dc,0,y,viewRight,y,GRID);
  for(const auto& n:route->trackNodes) {
    if(stationOnly) {
      bool nearStation=false;
@@ -200,7 +200,8 @@ inline LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
        if(idx>=0 && idx<static_cast<int>(route?route->signals.size():0) && y>=92) { selectedSignal=idx; selectedJunction=-1; InvalidateRect(w,nullptr,FALSE); return 0; }
      }
      if(route) {
-       const int junctionY=(std::max)(92+(std::max)(0,(client.bottom-34-300)/24)*24+8,client.bottom-34-174);
+       const int clientBottom=static_cast<int>(client.bottom);
+       const int junctionY=(std::max)(92+(std::max)(0,(clientBottom-34-300)/24)*24+8,clientBottom-34-174);
        const int idx=(y-(junctionY+22))/23;
        if(y>=junctionY+22 && idx>=0 && idx<static_cast<int>(route->junctions.size()) && idx<6) { selectedJunction=idx; selectedSignal=-1; InvalidateRect(w,nullptr,FALSE); return 0; }
      }
