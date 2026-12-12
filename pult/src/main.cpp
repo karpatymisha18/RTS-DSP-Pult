@@ -303,12 +303,12 @@ LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
     CreateBackendRow(w,openrts,98,HOST_OPEN,PORT_OPEN,BTN_OPEN,STATUS_OPEN,L"800");
     AddLabel(w,L"Маршрут із реєстру Open Rails / MSTS:",18,136,260);
     routeCombo=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|CBS_DROPDOWNLIST,280,132,700,300,w,(HMENU)ROUTE_SELECT,nullptr,nullptr);
-    RefreshRouteCatalog();
     boardWindow=CreateWindowW(control_board::CLASS_NAME,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,18,170,1228,450,w,nullptr,GetModuleHandleW(nullptr),nullptr);
     AddLabel(w,L"Журнал з'єднань і сирих мережевих даних:",18,630,500);
     logBox=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL,18,656,1228,145,w,(HMENU)LOG,nullptr,nullptr);
     SetTimer(w,TIMER_ID,100,nullptr);
     Log(L"Пульт RTS DSP + OpenRTS. Сервери підключаються незалежно.");
+    RefreshRouteCatalog();
     Log(L"RTS: початковий handshake 0x4500 реалізовано за декомпільованим файлом 3; розбір відповіді ще триває.");
     return 0;
   case WM_COMMAND:
