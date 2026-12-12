@@ -99,17 +99,11 @@ inline void draw(HWND w,HDC dc) {
  // The station schematic is deliberately landscape: the longer station axis
  // is mapped left-to-right, even when source world coordinates run north-south.
  const double spanX=maxX-minX,spanZ=maxZ-minZ;
- const double pad=32.0,availW=(std::max)(1.0,width-2*pad),availH=(std::max)(1.0,bottom-top-2*pad);
- const double scale=(std::min)(availW/spanX,availH/spanZ);
- const double ox=(width-spanX*scale)*0.5,oy=top+(bottom-top-spanZ*scale)*0.5;
  const bool rotate=stationOnly && spanZ>spanX;
- auto screen=[&](const route_data::Point& p)->POINT {
-   double xx=p.worldX(),zz=p.worldZ();
-   if(rotate) std::swap(xx,zz);
-   double ax=rotate?minZ:minX, az=rotate?maxZ:maxZ;
-   (void)az;
-   return {static_cast<LONG>(ox+(xx-ax)*scale),static_cast<LONG>(oy+((rotate?maxX:maxZ)-(rotate?p.worldZ():p.worldZ()))*scale)};
- };
+ const double viewW=rotate?spanZ:spanX,viewH=rotate?spanX:spanZ;
+ const double pad=32.0,availW=(std::max)(1.0,width-2*pad),availH=(std::max)(1.0,bottom-top-2*pad);
+ const double scale=(std::min)(availW/viewW,availH/viewH);
+ const double ox=(width-viewW*scale)*0.5,oy=top+(bottom-top-viewH*scale)*0.5;
  // Use a common transform for route overview; station views rotate when their
  // dominant axis is Z, keeping the station throat on a horizontal screen axis.
  auto project=[&](double x,double z)->POINT {
