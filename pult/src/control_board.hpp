@@ -47,7 +47,7 @@ inline void draw(HWND w,HDC dc) {
  auto add=[&](const route_data::Point& p){ minX=(std::min)(minX,p.worldX()); maxX=(std::max)(maxX,p.worldX()); minZ=(std::min)(minZ,p.worldZ()); maxZ=(std::max)(maxZ,p.worldZ()); };
  for(const auto& n:route->trackNodes) for(const auto& p:n.points) add(p);
  if(!(maxX>minX) || !(maxZ>minZ)) { text(dc,30,80,L"У TDB не знайдено придатних координат.",YELLOW,13); return; }
- const double pad=32.0, availW=(std::max)(1,width-2*pad),availH=(std::max)(1,bottom-top-2*pad);
+ const double pad=32.0, availW=(std::max)(1.0,width-2*pad),availH=(std::max)(1.0,bottom-top-2*pad);
  const double sx=availW/(maxX-minX),sz=availH/(maxZ-minZ),scale=(std::min)(sx,sz);
  const double ox=(width-(maxX-minX)*scale)*0.5,oy=top+(bottom-top-(maxZ-minZ)*scale)*0.5;
  auto screen=[&](const route_data::Point& p)->POINT {
