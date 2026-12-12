@@ -1,6 +1,6 @@
 add_executable(RTS-DSP-Pult WIN32 src/main.cpp)
 target_compile_definitions(RTS-DSP-Pult PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(RTS-DSP-Pult PRIVATE ws2_32 comctl32)
+target_link_libraries(RTS-DSP-Pult PRIVATE ws2_32 comctl32 advapi32)
 if(MSVC)
   target_compile_options(RTS-DSP-Pult PRIVATE /W4 /permissive- /utf-8)
 endif()
