@@ -137,14 +137,14 @@ void CompleteConnect(Backend& b,bool isRts) {
   }
   if(!FD_ISSET(b.socket,&wr)) return;
   b.connecting=false; b.connected=true;
-  SetStatus(b,L"TCP підключено");
-  Log(std::wstring(b.name)+L": TCP підключено.");
+  SetStatus(b,isRts?L"TCP є; очікується вхід":L"TCP є; протокол не активовано");
+  Log(std::wstring(b.name)+L": TCP-з'єднання встановлено.");
   if(isRts) {
     b.tx=MakeRtsInitialPacket(ReadText(nickname));
     b.txOffset=0;
     Log(L"RTS DSP: підготовлено початковий пакет 0x4500, версія 101, ім'я UTF-16 (за декомпільованим клієнтом).");
   } else {
-    Log(L"OpenRTS: TCP-канал відкрито. Авторизація OpenRTS виконується окремим адаптером; пакет RTS не надсилається.");
+    Log(L"OpenRTS: TCP-канал відкрито, але протокол/авторизація ще не реалізовані; команди керування не надсилаються.");
   }
 }
 uint16_t Read16LE(const std::vector<unsigned char>& v,size_t p) {
@@ -186,6 +186,7 @@ void DecodeRtsStream(Backend& b,const unsigned char* data,size_t count) {
           msg+=std::to_wstring(version); msg+=L"; дані сервера: "; msg+=info;
           Log(msg);
           b.rtsReplyDecoded=true; b.rtsGreetingDecoded=true;
+          SetStatus(b,L"RTS DSP: вхід підтверджено");
           size_t p=textEnd;
           // Observed greeting tail: reserved word, flags, UTF-16 route-key length and key.
           if(v.size()>=p+6) {
@@ -327,7 +328,7 @@ LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
   case WM_CREATE:
     AddLabel(w,L"Ім'я диспетчера RTS (до 15 символів):",18,18,260);
     nickname=CreateWindowW(L"EDIT",L"Dispatcher",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,280,14,205,26,w,(HMENU)NICK,nullptr,nullptr);
-    CreateBackendRow(w,rts,58,HOST_RTS,PORT_RTS,BTN_RTS,STATUS_RTS,L"800");
+    CreateBackendRow(w,rts,58,HOST_RTS,PORT_RTS,BTN_RTS,STATUS_RTS,L"3410");
     CreateBackendRow(w,openrts,98,HOST_OPEN,PORT_OPEN,BTN_OPEN,STATUS_OPEN,L"800");
     AddLabel(w,L"Маршрут із реєстру Open Rails / MSTS:",18,136,260);
     routeCombo=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|CBS_DROPDOWNLIST,280,132,700,300,w,(HMENU)ROUTE_SELECT,nullptr,nullptr);
