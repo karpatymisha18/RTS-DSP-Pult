@@ -119,9 +119,9 @@ inline void draw(HWND w,HDC dc) {
   lamp(dc,365,height-17,YELLOW,L"НЕВІДОМИЙ СТАН");
   lamp(dc,535,height-17,BLUE,L"СТРІЛКА");
   std::wstring sel=L"Комірка: ";
-  sel += state.selectedX<0?L"—":std::to_wstring(state.selectedX+1);
+  if(state.selectedX<0) sel+=L"—"; else sel+=std::to_wstring(state.selectedX+1);
   sel += L" / ";
-  sel += state.selectedY<0?L"—":std::to_wstring(state.selectedY+1);
+  if(state.selectedY<0) sel+=L"—"; else sel+=std::to_wstring(state.selectedY+1);
   text(dc,width-190,height-24,sel.c_str(),MUTED,10);
 }
 inline LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
@@ -130,7 +130,8 @@ inline LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
     case WM_LBUTTONDOWN: {
       int x=LOWORD(b), y=HIWORD(b);
       if(y<38) { state.station=std::clamp(x/148,0,3); InvalidateRect(w,nullptr,FALSE); return 0; }
-      if(y>=70 && y<static_cast<int>(HIWORD(b)+10000)) {
+      RECT r{}; GetClientRect(w,&r);
+      if(y>=70 && y<r.bottom-40 && x>=34) {
         state.selectedX=std::max(0,(x-34)/42); state.selectedY=std::max(0,(y-70)/38);
         InvalidateRect(w,nullptr,FALSE);
       }
