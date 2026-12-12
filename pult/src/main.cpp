@@ -14,12 +14,13 @@
 #include <sstream>
 #include <iomanip>
 #include "control_board.hpp"
+#include "route_catalog.hpp"
 
 namespace {
 constexpr UINT TIMER_ID=1;
 constexpr int HOST_RTS=1001, PORT_RTS=1002, BTN_RTS=1003, STATUS_RTS=1004;
 constexpr int HOST_OPEN=1011, PORT_OPEN=1012, BTN_OPEN=1013, STATUS_OPEN=1014;
-constexpr int NICK=1020, LOG=1021;
+constexpr int NICK=1020, LOG=1021, ROUTE_SELECT=1030;
 constexpr UINT WM_SOCKET_RESULT=WM_APP+10;
 
 struct Backend {
@@ -37,7 +38,8 @@ struct Backend {
   std::wstring terminalStatus;
 };
 Backend rts{L"RTS DSP"}, openrts{L"OpenRTS"};
-HWND nickname{}, logBox{}, boardWindow{};
+HWND nickname{}, logBox{}, boardWindow{}, routeCombo{};
+std::vector<route_catalog::Route> availableRoutes;
 bool winsockStarted=false;
 
 void Log(const std::wstring& s) {
@@ -264,6 +266,24 @@ void ServiceBackend(Backend& b,bool isRts) {
     Log(std::wstring(b.name)+L": помилка приймання "+std::to_wstring(e)); CloseBackend(b); return;
   }
 }
+void RefreshRouteCatalog() {
+  availableRoutes=route_catalog::Scan();
+  SendMessageW(routeCombo,CB_RESETCONTENT,0,0);
+  for(const auto& r:availableRoutes) {
+    std::wstring label=r.profile+L"  /  "+r.name;
+    SendMessageW(routeCombo,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));
+  }
+  if(!availableRoutes.empty()) {
+    SendMessageW(routeCombo,CB_SETCURSEL,0,0);
+    const auto& r=availableRoutes.front();
+    Log(L"Маршрут із реєстру: "+r.profile+L" / "+r.name);
+    Log(L"ROUTE: "+r.folder.wstring());
+    Log(L"TDB: "+r.tdb.wstring());
+    if(!r.trk.empty()) Log(L"TRK: "+r.trk.wstring());
+  } else {
+    Log(L"Маршрути не знайдено. Перевірте профілі Open Rails у HKCU\\Software\\OpenRails\\ORTS\\Folders та теку ROUTES.");
+  }
+}
 void AddLabel(HWND w,const wchar_t* t,int x,int y,int width) {
   CreateWindowW(L"STATIC",t,WS_CHILD|WS_VISIBLE,x,y,width,22,w,nullptr,nullptr,nullptr);
 }
@@ -281,7 +301,10 @@ LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
     nickname=CreateWindowW(L"EDIT",L"Dispatcher",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,280,14,205,26,w,(HMENU)NICK,nullptr,nullptr);
     CreateBackendRow(w,rts,58,HOST_RTS,PORT_RTS,BTN_RTS,STATUS_RTS,L"800");
     CreateBackendRow(w,openrts,98,HOST_OPEN,PORT_OPEN,BTN_OPEN,STATUS_OPEN,L"800");
-    boardWindow=CreateWindowW(control_board::CLASS_NAME,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,18,140,1228,480,w,nullptr,GetModuleHandleW(nullptr),nullptr);
+    AddLabel(w,L"Маршрут із реєстру Open Rails / MSTS:",18,136,260);
+    routeCombo=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|CBS_DROPDOWNLIST,280,132,700,300,w,(HMENU)ROUTE_SELECT,nullptr,nullptr);
+    RefreshRouteCatalog();
+    boardWindow=CreateWindowW(control_board::CLASS_NAME,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,18,170,1228,450,w,nullptr,GetModuleHandleW(nullptr),nullptr);
     AddLabel(w,L"Журнал з'єднань і сирих мережевих даних:",18,630,500);
     logBox=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL,18,656,1228,145,w,(HMENU)LOG,nullptr,nullptr);
     SetTimer(w,TIMER_ID,100,nullptr);
@@ -291,9 +314,20 @@ LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
   case WM_COMMAND:
     if(LOWORD(a)==BTN_RTS) { ConnectBackend(rts,true); return 0; }
     if(LOWORD(a)==BTN_OPEN) { ConnectBackend(openrts,false); return 0; }
+    if(LOWORD(a)==ROUTE_SELECT && HIWORD(a)==CBN_SELCHANGE) {
+      const int index=static_cast<int>(SendMessageW(routeCombo,CB_GETCURSEL,0,0));
+      if(index>=0 && static_cast<size_t>(index)<availableRoutes.size()) {
+        const auto& r=availableRoutes[static_cast<size_t>(index)];
+        Log(L"Вибрано маршрут: "+r.profile+L" / "+r.name);
+        Log(L"Папка: "+r.folder.wstring());
+        Log(L"Файл бази колій: "+r.tdb.wstring());
+      }
+      return 0;
+    }
     break;
   case WM_SIZE:
-    if(boardWindow) MoveWindow(boardWindow,18,140,LOWORD(b)-36,480,TRUE);
+    if(routeCombo) MoveWindow(routeCombo,280,132,std::max(240,LOWORD(b)-300),300,TRUE);
+    if(boardWindow) MoveWindow(boardWindow,18,170,LOWORD(b)-36,450,TRUE);
     if(logBox) MoveWindow(logBox,18,656,LOWORD(b)-36,std::max(80,HIWORD(b)-680),TRUE);
     return 0;
   case WM_TIMER:
