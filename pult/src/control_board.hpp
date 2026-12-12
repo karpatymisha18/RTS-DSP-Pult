@@ -19,6 +19,7 @@ inline State state;
 inline const route_data::Data* route=nullptr;
 inline std::wstring routeLabel;
 inline int selectedStation=-1;
+inline int selectedSignal=-1, selectedJunction=-1;
 inline std::vector<std::wstring> cachedStations;
 inline void SetRoute(const route_data::Data* d,const std::wstring& name) { route=d; routeLabel=name; selectedStation=-1; cachedStations.clear(); }
 inline void line(HDC dc,int x1,int y1,int x2,int y2,COLORREF c,int w=1) {
@@ -48,6 +49,8 @@ inline std::vector<std::wstring> stationNames() {
 inline void draw(HWND w,HDC dc) {
  RECT r{}; GetClientRect(w,&r); fill(dc,r,BG);
  const int width=r.right,height=r.bottom,top=78,bottom=height-34;
+ const int sideWidth=(std::min)(300,(std::max)(240,width/4));
+ const int viewRight=(std::max)(320,width-sideWidth);
  fill(dc,{0,0,width,36},RGB(43,51,54));
  text(dc,12,11,L"КОЛІЙНА СХЕМА СТАНЦІЙ",TEXT,12,true);
  text(dc,250,12,routeLabel.empty()?L"Маршрут не вибрано":routeLabel,MUTED,11);
@@ -103,18 +106,23 @@ inline void draw(HWND w,HDC dc) {
  const double spanX=maxX-minX,spanZ=maxZ-minZ;
  const bool rotate=stationOnly && spanZ>spanX;
  const double viewW=rotate?spanZ:spanX,viewH=rotate?spanX:spanZ;
- const double pad=32.0,availW=(std::max)(1.0,width-2*pad),availH=(std::max)(1.0,bottom-top-2*pad);
+ const double pad=22.0,availW=(std::max)(1.0,viewRight-2*pad),availH=(std::max)(1.0,bottom-top-2*pad);
  const double scale=(std::min)(availW/viewW,availH/viewH);
- const double ox=(width-viewW*scale)*0.5,oy=top+(bottom-top-viewH*scale)*0.5;
+ const double ox=(viewRight-viewW*scale)*0.5,oy=top+(bottom-top-viewH*scale)*0.5;
  // Use a common transform for route overview; station views rotate when their
  // dominant axis is Z, keeping the station throat on a horizontal screen axis.
  auto project=[&](double x,double z)->POINT {
    if(rotate) return {static_cast<LONG>(ox+(z-minZ)*scale),static_cast<LONG>(oy+(maxX-x)*scale)};
    return {static_cast<LONG>(ox+(x-minX)*scale),static_cast<LONG>(oy+(maxZ-z)*scale)};
  };
- for(int x=0;x<width;x+=40) line(dc,x,top,x,bottom,GRID);
+ for(int x=0;x<viewRight;x+=40) line(dc,x,top,x,bottom,GRID);
  for(int y=top;y<bottom;y+=40) line(dc,0,y,width,y,GRID);
  for(const auto& n:route->trackNodes) {
+   if(stationOnly) {
+     bool nearStation=false;
+     for(const auto& q:n.points) if(q.worldX()>=minX-350.0 && q.worldX()<=maxX+350.0 && q.worldZ()>=minZ-350.0 && q.worldZ()<=maxZ+350.0) { nearStation=true; break; }
+     if(!nearStation) continue;
+   }
    std::vector<POINT> pts; pts.reserve(n.points.size());
    for(const auto& p:n.points) pts.push_back(project(p.worldX(),p.worldZ()));
    if(pts.size()<2) continue;
@@ -125,8 +133,8 @@ inline void draw(HWND w,HDC dc) {
  }
  for(const auto& s:route->signals) {
    POINT p=project(s.position.worldX(),s.position.worldZ());
-   if(p.x<0||p.x>width||p.y<top||p.y>bottom) continue;
-   COLORREF col=s.aspect==L"STOP"?RED:GREEN; dot(dc,p.x,p.y,col,4);
+   if(p.x<0||p.x>viewRight||p.y<top||p.y>bottom) continue;
+   COLORREF col=s.aspect==L"STOP"?RED:GREEN; dot(dc,p.x,p.y,col,static_cast<int>(&s-&route->signals[0])==selectedSignal?7:4);
    if(!s.name.empty()) text(dc,p.x+6,p.y-15,s.name,TEXT,9,true);
  }
  for(const auto& rp:route->routePoints) {
@@ -140,6 +148,40 @@ inline void draw(HWND w,HDC dc) {
      if(!rp.name.empty()) text(dc,p.x+5,p.y-13,rp.name,YELLOW,9,true);
    }
  }
+ // Right-hand dispatcher object inspector. Telemetry is shown separately from
+ // default RTSDB data; control remains locked until the wire command is verified.
+ fill(dc,{viewRight,36,width,bottom},RGB(32,40,43));
+ line(dc,viewRight,36,viewRight,bottom,RGB(77,91,94),1);
+ text(dc,viewRight+14,48,L"ОБ'ЄКТИ СТАНЦІЇ",TEXT,12,true);
+ text(dc,viewRight+14,70,L"СВІТЛОФОРИ  /  СТАН",MUTED,9,true);
+ int rowY=92; const int maxSignals=(std::max)(0,(bottom-300)/24);
+ for(size_t i=0;i<route->signals.size() && static_cast<int>(i)<maxSignals;++i) {
+   const auto& sig=route->signals[i];
+   RECT rr{viewRight+8,rowY-3,width-8,rowY+18};
+   if(static_cast<int>(i)==selectedSignal) fill(dc,rr,RGB(62,83,82));
+   const COLORREF sc=sig.aspect==L"STOP"?RED:GREEN;
+   dot(dc,viewRight+20,rowY+7,sc,4);
+   std::wstring label=sig.name.empty()?L"Сигнал #"+std::to_wstring(i+1):sig.name;
+   text(dc,viewRight+32,rowY,label,TEXT,9,static_cast<int>(i)==selectedSignal);
+   text(dc,width-74,rowY,sig.aspect.empty()?L"?":sig.aspect,MUTED,8);
+   rowY+=24;
+ }
+ if(route->signals.empty()) text(dc,viewRight+14,96,L"Сигнали в RTSDB не знайдені",YELLOW,9);
+ const int junctionY=(std::max)(rowY+8,bottom-174);
+ text(dc,viewRight+14,junctionY,L"СТРІЛКИ / ПОЧАТКОВІ СТАНИ",MUTED,9,true);
+ int jy=junctionY+22;
+ for(size_t i=0;i<route->junctions.size() && i<6;++i) {
+   const auto& j=route->junctions[i];
+   RECT rr{viewRight+8,jy-3,width-8,jy+18};
+   if(static_cast<int>(i)==selectedJunction) fill(dc,rr,RGB(62,83,82));
+   text(dc,viewRight+14,jy,L"Стрілка ID "+std::to_wstring(j.id),TEXT,9,static_cast<int>(i)==selectedJunction);
+   text(dc,width-70,jy,L"Стан "+std::to_wstring(j.state),MUTED,8);
+   jy+=23;
+ }
+ if(route->junctions.empty()) text(dc,viewRight+14,jy,L"Стрілки: дані не знайдені",YELLOW,9);
+ line(dc,viewRight+10,bottom-54,width-10,bottom-54,RGB(77,91,94),1);
+ text(dc,viewRight+14,bottom-44,L"КЕРУВАННЯ: ЗАБЛОКОВАНО",YELLOW,10,true);
+ text(dc,viewRight+14,bottom-27,L"Немає підтвердженої команди RTS.",MUTED,8);
  fill(dc,{0,height-34,width,height},RGB(43,51,54));
  text(dc,12,height-23,stationOnly?L"СТАНЦІЯ: "+cachedStations[static_cast<size_t>(selectedStation)]:L"УСЯ КОЛІЙНА МЕРЕЖА",TEXT,10,true);
  text(dc,width-390,height-23,L"Колійних вузлів: "+std::to_wstring(route->trackNodes.size())+
@@ -150,6 +192,19 @@ inline LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
  if(m==WM_PAINT) { PAINTSTRUCT ps{}; HDC dc=BeginPaint(w,&ps); draw(w,dc); EndPaint(w,&ps); return 0; }
  if(m==WM_LBUTTONDOWN) {
    const int x=static_cast<int>(static_cast<short>(LOWORD(b))), y=static_cast<int>(static_cast<short>(HIWORD(b)));
+   RECT client{}; GetClientRect(w,&client);
+   const int panelLeft=client.right-(std::min)(300,(std::max)(240,client.right/4));
+   if(x>=panelLeft && y>=88) {
+     if(y<static_cast<int>(client.bottom)-210 && !cachedStations.empty()) {
+       const int idx=(y-92)/24;
+       if(idx>=0 && idx<static_cast<int>(route?route->signals.size():0) && y>=92) { selectedSignal=idx; selectedJunction=-1; InvalidateRect(w,nullptr,FALSE); return 0; }
+     }
+     if(route) {
+       const int junctionY=(std::max)(92+(std::max)(0,(client.bottom-34-300)/24)*24+8,client.bottom-34-174);
+       const int idx=(y-(junctionY+22))/23;
+       if(y>=junctionY+22 && idx>=0 && idx<static_cast<int>(route->junctions.size()) && idx<6) { selectedJunction=idx; selectedSignal=-1; InvalidateRect(w,nullptr,FALSE); return 0; }
+     }
+   }
    if(y>=40 && y<=70) {
      int tabX=10,hit=-2;
      auto test=[&](const std::wstring& label,int index) { int tw=(std::max)(78,static_cast<int>(label.size())*8+22); if(x>=tabX&&x<tabX+tw) hit=index; tabX+=tw+4; };
