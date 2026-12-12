@@ -39,7 +39,7 @@ struct Backend {
   std::wstring terminalStatus;
 };
 Backend rts{L"RTS DSP"}, openrts{L"OpenRTS"};
-HWND nickname{}, logBox{}, boardWindow{}, routeCombo{};
+HWND nickname{}, logBox{}, boardWindow{}, routeCombo{}, logLabel{};
 std::vector<route_catalog::Route> availableRoutes;
 route_data::Data activeRouteData;
 bool winsockStarted=false;
@@ -312,8 +312,8 @@ void RefreshRouteCatalog() {
     Log(L"Маршрути не знайдено. Перевірте профілі Open Rails у HKCU\\Software\\OpenRails\\ORTS\\Folders та теку ROUTES.");
   }
 }
-void AddLabel(HWND w,const wchar_t* t,int x,int y,int width) {
-  CreateWindowW(L"STATIC",t,WS_CHILD|WS_VISIBLE,x,y,width,22,w,nullptr,nullptr,nullptr);
+HWND AddLabel(HWND w,const wchar_t* t,int x,int y,int width) {
+  return CreateWindowW(L"STATIC",t,WS_CHILD|WS_VISIBLE,x,y,width,22,w,nullptr,nullptr,nullptr);
 }
 void CreateBackendRow(HWND w,Backend& b,int y,int idHost,int idPort,int idButton,int idStatus,const wchar_t* port) {
   AddLabel(w,b.name,18,y+4,95);
@@ -332,7 +332,7 @@ LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
     AddLabel(w,L"Маршрут із реєстру Open Rails / MSTS:",18,136,260);
     routeCombo=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|CBS_DROPDOWNLIST,280,132,700,300,w,(HMENU)ROUTE_SELECT,nullptr,nullptr);
     boardWindow=CreateWindowW(control_board::CLASS_NAME,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,18,170,1628,620,w,nullptr,GetModuleHandleW(nullptr),nullptr);
-    AddLabel(w,L"Журнал з'єднань і сирих мережевих даних:",18,804,500);
+    logLabel=AddLabel(w,L"Журнал з'єднань і сирих мережевих даних:",18,804,500);
     logBox=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL,18,830,1628,170,w,(HMENU)LOG,nullptr,nullptr);
     SetTimer(w,TIMER_ID,100,nullptr);
     Log(L"Пульт RTS DSP + OpenRTS. Сервери підключаються незалежно.");
@@ -356,6 +356,7 @@ LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
     const int boardH=std::max(420,clientH-360);
     if(boardWindow) MoveWindow(boardWindow,18,170,std::max(500,clientW-36),boardH,TRUE);
     const int logY=170+boardH+28;
+    if(logLabel) MoveWindow(logLabel,18,logY-24,500,22,TRUE);
     if(logBox) MoveWindow(logBox,18,logY,std::max(500,clientW-36),std::max(72,clientH-logY-18),TRUE);
     return 0;
   case WM_TIMER:
