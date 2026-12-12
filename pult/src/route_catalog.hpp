@@ -16,6 +16,8 @@ struct Route {
     std::filesystem::path folder;
     std::filesystem::path tdb;
     std::filesystem::path trk;
+    std::filesystem::path rtsdb;
+    std::filesystem::path rtst;
     std::wstring name;
 };
 
@@ -105,6 +107,8 @@ inline std::vector<Route> Scan() {
                 std::transform(ext.begin(),ext.end(),ext.begin(),[](wchar_t c){return static_cast<wchar_t>(towlower(c));});
                 if(ext==L".tdb" && r.tdb.empty()) r.tdb=f->path();
                 if(ext==L".trk" && r.trk.empty()) r.trk=f->path();
+                if(ext==L".rtsdb" && r.rtsdb.empty()) r.rtsdb=f->path();
+                if(ext==L".rtst" && r.rtst.empty()) r.rtst=f->path();
             }
             if(!r.tdb.empty()) routes.push_back(std::move(r));
         }
