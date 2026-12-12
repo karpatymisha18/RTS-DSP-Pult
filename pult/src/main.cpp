@@ -276,15 +276,25 @@ void LoadSelectedRoute(size_t index) {
   if(!r.tdb.empty()) Log(L"TDB: "+r.tdb.wstring());
   if(!r.trk.empty()) Log(L"TRK: "+r.trk.wstring());
   if(!r.rtst.empty()) Log(L"RTST: "+r.rtst.wstring());
-  if(r.rtsdb.empty()) { Log(L"RTSDB: файл у папці маршруту не знайдений."); activeRouteData={}; return; }
-  Log(L"RTSDB: "+r.rtsdb.wstring());
-  activeRouteData=route_data::loadRtsdb(r.rtsdb);
-  if(!activeRouteData.loaded) { Log(L"Помилка читання RTSDB: "+activeRouteData.error); return; }
-  Log(L"RTSDB прочитано: RoutePoints="+std::to_wstring(activeRouteData.routePoints.size())+
-      L", TrainRoutes="+std::to_wstring(activeRouteData.trainRoutes.size())+
-      L", TrainPaths="+std::to_wstring(activeRouteData.trainPaths.size())+
-      L", SignalUnits="+std::to_wstring(activeRouteData.signals.size())+
-      L", Junctions="+std::to_wstring(activeRouteData.junctions.size()));
+  activeRouteData={};
+  if(!r.rtsdb.empty()) {
+    Log(L"RTSDB: "+r.rtsdb.wstring());
+    activeRouteData=route_data::loadRtsdb(r.rtsdb);
+    if(!activeRouteData.loaded) Log(L"Помилка читання RTSDB: "+activeRouteData.error);
+  } else Log(L"RTSDB: файл у папці маршруту не знайдений.");
+  if(!r.tdb.empty()) {
+    Log(L"Читання геометрії TDB...");
+    if(!route_data::loadTdb(activeRouteData,r.tdb))
+      Log(L"Не вдалося розібрати геометрію TDB.");
+  }
+  Log(L"Дані маршруту: TDB-вузлів="+std::to_wstring(activeRouteData.trackNodes.size())+
+      L", RTSDB-точок="+std::to_wstring(activeRouteData.routePoints.size())+
+      L", маршрутів="+std::to_wstring(activeRouteData.trainRoutes.size())+
+      L", траєкторій="+std::to_wstring(activeRouteData.trainPaths.size())+
+      L", сигналів="+std::to_wstring(activeRouteData.signals.size())+
+      L", стрілок="+std::to_wstring(activeRouteData.junctions.size()));
+  control_board::SetRoute(&activeRouteData,r.name);
+  if(boardWindow) InvalidateRect(boardWindow,nullptr,FALSE);
 }
 void RefreshRouteCatalog() {
   availableRoutes=route_catalog::Scan();
