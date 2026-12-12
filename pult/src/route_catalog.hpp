@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <cwctype>
 
 namespace route_catalog {
 struct Route {
