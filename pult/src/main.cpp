@@ -350,7 +350,7 @@ LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
       return 0;
     }
     break;
-  case WM_SIZE:
+  case WM_SIZE: {
     const int clientW=static_cast<int>(LOWORD(b)), clientH=static_cast<int>(HIWORD(b));
     if(routeCombo) MoveWindow(routeCombo,280,132,std::max(240,clientW-300),300,TRUE);
     const int boardH=std::max(420,clientH-360);
@@ -359,6 +359,7 @@ LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
     if(logLabel) MoveWindow(logLabel,18,logY-24,500,22,TRUE);
     if(logBox) MoveWindow(logBox,18,logY,std::max(500,clientW-36),std::max(72,clientH-logY-18),TRUE);
     return 0;
+  }
   case WM_TIMER:
     ServiceBackend(rts,true); ServiceBackend(openrts,false); return 0;
   case WM_DESTROY:
