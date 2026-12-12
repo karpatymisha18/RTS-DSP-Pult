@@ -18,7 +18,7 @@ struct State { int selectedX=-1,selectedY=-1; };
 inline State state;
 inline const route_data::Data* route=nullptr;
 inline std::wstring routeLabel;
-inline void SetRoute(const route_data::Data* d,const std::wstring& name) { route=d; routeLabel=name; }
+inline void SetRoute(const route_data::Data* d,const std::wstring& name) { route=d; routeLabel=name; selectedStation=-1; cachedStations.clear(); }
 inline void line(HDC dc,int x1,int y1,int x2,int y2,COLORREF c,int w=1) {
  HPEN p=CreatePen(PS_SOLID,w,c); auto old=SelectObject(dc,p); MoveToEx(dc,x1,y1,nullptr); LineTo(dc,x2,y2); SelectObject(dc,old); DeleteObject(p);
 }
@@ -147,7 +147,7 @@ inline void draw(HWND w,HDC dc) {
 inline LRESULT CALLBACK Proc(HWND w,UINT m,WPARAM a,LPARAM b) {
  if(m==WM_PAINT) { PAINTSTRUCT ps{}; HDC dc=BeginPaint(w,&ps); draw(w,dc); EndPaint(w,ps); return 0; }
  if(m==WM_LBUTTONDOWN) {
-   const int x=GET_X_LPARAM(b), y=GET_Y_LPARAM(b);
+   const int x=static_cast<int>(static_cast<short>(LOWORD(b))), y=static_cast<int>(static_cast<short>(HIWORD(b)));
    if(y>=40 && y<=70) {
      int tabX=10,hit=-2;
      auto test=[&](const std::wstring& label,int index) { int tw=(std::max)(78,static_cast<int>(label.size())*8+22); if(x>=tabX&&x<tabX+tw) hit=index; tabX+=tw+4; };
