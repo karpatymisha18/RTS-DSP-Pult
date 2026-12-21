@@ -154,8 +154,12 @@ if(WIN32)
         route_open = false;
         // RTS-DSP-Pult guarded route start
         try {
-            if (!built.line.line || !built.line.line->infra)
-                throw std::runtime_error("route has no valid infrastructure");
+            if (!built.line.line || !built.line.line->infra) {
+                route_error = "Cannot start selected route: no valid infrastructure.";
+                route_open = true;
+                say(route_error, Tone::error);
+                return;
+            }
             take_route(built.line.line, built.note, route_seat);
         } catch (const std::exception& e) {
             route_error = std::string("Cannot start selected route: ") + e.what();
