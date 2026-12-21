@@ -21,7 +21,7 @@ jobs:
           Invoke-WebRequest $url -OutFile wgpu.zip
           Expand-Archive wgpu.zip -DestinationPath wgpu-native
       - name: Configure
-        run: cmake -S . -B build -A x64 -DRTS_DSP_PULT_BUILD_OPENRTS_ARM=ON "-DOPENRTS_WGPU_ROOT=$env:GITHUB_WORKSPACE/wgpu-native"
+        run: cmake -S . -B build -A x64 -DRTS_DSP_PULT_BUILD_OPENRTS_ARM=ON -DBUILD_TESTING=OFF "-DOPENRTS_WGPU_ROOT=$env:GITHUB_WORKSPACE/wgpu-native"
       - name: Build pult and OpenRTS ARM 0.75.1
         run: cmake --build build --config Release --parallel 2 --target RTS-DSP-Pult openrts_arm
       - name: Package
