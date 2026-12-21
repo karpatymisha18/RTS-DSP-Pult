@@ -32,6 +32,8 @@ jobs:
           $arm = Get-ChildItem build -Filter openrts-arm.exe -Recurse | Select-Object -First 1
           if (-not $arm) { throw 'openrts-arm.exe was not produced' }
           Copy-Item $arm.FullName dist/openrts-arm.exe -ErrorAction Stop
+          $armDemo = Join-Path (Split-Path $arm.FullName -Parent) 'arm-demo'
+          if (Test-Path $armDemo) { Copy-Item $armDemo dist/arm-demo -Recurse -Force }
           Compress-Archive -Path dist/* -DestinationPath RTS-DSP-Pult-and-OpenRTS-ARM-0751.zip -Force
       - uses: actions/upload-artifact@v4
         with:
