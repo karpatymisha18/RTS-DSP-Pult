@@ -64,6 +64,21 @@ if(WIN32)
     file(WRITE "${_openrts_arm_main}" "${_openrts_arm_main_text}")
     endif()
 
+    # Do not synchronously rebuild the previously selected RTS route in Workplace::open().
+    # That runs before the ARM window and its independent RTS DSP connection are created.
+    # Route loading remains available from the route picker, which uses the background worker.
+    set(_openrts_restore_route_anchor [=[    if (options.line_default && !options.layouts.empty() && options.route.empty() && options.routes.open && options.play.empty() && options.connect.empty())]=])
+    set(_openrts_restore_route_replacement [=[    if (false && options.line_default && !options.layouts.empty() && options.route.empty() && options.routes.open && options.play.empty() && options.connect.empty())]=])
+    file(READ "${_openrts_workplace_source}" _openrts_workplace_text)
+    if(NOT _openrts_workplace_text MATCHES "RTS-DSP-Pult deferred route restore")
+      string(FIND "${_openrts_workplace_text}" "${_openrts_restore_route_anchor}" _openrts_restore_route_at)
+      if(_openrts_restore_route_at EQUAL -1)
+        message(FATAL_ERROR "OpenRTS 0.75.1 remembered-route restore point was not found")
+      endif()
+      string(REPLACE "${_openrts_restore_route_anchor}" "${_openrts_restore_route_replacement}" _openrts_workplace_text "${_openrts_workplace_text}")
+      string(REPLACE "    // Or the route that was open last, with the seat taken there (the game's folder moved away: the\n" "    // RTS-DSP-Pult deferred route restore: keep startup responsive; choose the route from the UI.\n    // Or the route that was open last, with the seat taken there (the game's folder moved away: the\n" _openrts_workplace_text "${_openrts_workplace_text}")
+      file(WRITE "${_openrts_workplace_source}" "${_openrts_workplace_text}")
+    endif()
     # Read the route's .rtst with the official format reader as part of route loading.
     set(_openrts_route_source "${openrts_0751_SOURCE_DIR}/arm/src/route_source.cpp")
     file(READ "${_openrts_route_source}" _openrts_route_source_text)
