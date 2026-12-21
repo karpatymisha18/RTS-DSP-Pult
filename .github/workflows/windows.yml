@@ -1,30 +1,41 @@
-name: Windows build
+name: Windows ARM build
 on:
   push:
-    branches: [ main ]
+    branches: [main, arm-openrts-0.75.1]
   pull_request:
-    branches: [ main ]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      WGPU_VERSION: v27.0.4.0-openrts.8
+      WGPU_REPO: SmileDoge/wgpu-native
     steps:
       - uses: actions/checkout@v4
+      - name: Download wgpu-native for OpenRTS 0.75.1
+        shell: pwsh
+        run: |
+          $url = "https://github.com/$env:WGPU_REPO/releases/download/$env:WGPU_VERSION/wgpu-windows-x86_64-msvc-release.zip"
+          Invoke-WebRequest $url -OutFile wgpu.zip
+          Expand-Archive wgpu.zip -DestinationPath wgpu-native
       - name: Configure
-        run: cmake -S . -B build -A x64
-      - name: Build
-        run: cmake --build build --config Release --parallel
+        run: cmake -S . -B build -A x64 -DRTS_DSP_PULT_BUILD_OPENRTS_ARM=ON "-DOPENRTS_WGPU_ROOT=$env:GITHUB_WORKSPACE/wgpu-native"
+      - name: Build pult and OpenRTS ARM 0.75.1
+        run: cmake --build build --config Release --parallel 2 --target RTS-DSP-Pult openrts_arm
       - name: Package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item build/pult/Release/RTS-DSP-Pult.exe dist/RTS-DSP-Pult.exe -ErrorAction Stop
-          Compress-Archive -Path dist/RTS-DSP-Pult.exe -DestinationPath RTS-DSP-Pult-Windows-x64.zip -Force
+          $arm = Get-ChildItem build -Filter openrts-arm.exe -Recurse | Select-Object -First 1
+          if (-not $arm) { throw 'openrts-arm.exe was not produced' }
+          Copy-Item $arm.FullName dist/openrts-arm.exe -ErrorAction Stop
+          Compress-Archive -Path dist/* -DestinationPath RTS-DSP-Pult-and-OpenRTS-ARM-0751.zip -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: RTS-DSP-Pult-Windows-x64
-          path: RTS-DSP-Pult-Windows-x64.zip
+          name: RTS-DSP-Pult-and-OpenRTS-ARM-0751
+          path: RTS-DSP-Pult-and-OpenRTS-ARM-0751.zip
           if-no-files-found: error
           retention-days: 30
