@@ -10,18 +10,10 @@ jobs:
   build:
     runs-on: windows-latest
     env:
-      WGPU_VERSION: v27.0.4.0-openrts.8
-      WGPU_REPO: SmileDoge/wgpu-native
     steps:
       - uses: actions/checkout@v4
-      - name: Download wgpu-native for OpenRTS 0.75.1
-        shell: pwsh
-        run: |
-          $url = "https://github.com/$env:WGPU_REPO/releases/download/$env:WGPU_VERSION/wgpu-windows-x86_64-msvc-release.zip"
-          Invoke-WebRequest $url -OutFile wgpu.zip
-          Expand-Archive wgpu.zip -DestinationPath wgpu-native
       - name: Configure
-        run: cmake -S . -B build -A x64 -DRTS_DSP_PULT_BUILD_OPENRTS_ARM=ON -DBUILD_TESTING=OFF "-DOPENRTS_WGPU_ROOT=$env:GITHUB_WORKSPACE/wgpu-native"
+        run: cmake -S . -B build -A x64 -DRTS_DSP_PULT_BUILD_OPENRTS_ARM=ON -DBUILD_TESTING=OFF
       - name: Build pult and OpenRTS ARM 0.75.1
         run: cmake --build build --config Release --parallel 2 --target RTS-DSP-Pult openrts_arm
       - name: Package
