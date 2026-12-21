@@ -29,6 +29,9 @@ struct RtsDspState {
     std::string log;
     std::vector<char> tx;
     std::size_t tx_offset = 0;
+    std::array<unsigned char, 2> reply_prefix{};
+    std::size_t reply_prefix_size = 0;
+    bool reply_decoded = false;
 };
 RtsDspState state;
 
@@ -119,6 +122,8 @@ void begin_connect() {
         return;
     }
     state.socket = candidate;
+    state.reply_prefix_size = 0;
+    state.reply_decoded = false;
     state.connecting = true;
     state.connected = false;
     state.status = "Підключення...";
@@ -180,6 +185,32 @@ void service_socket() {
             }
             if (received > count) hex += "...";
             log_line("RTS DSP RX (" + std::to_string(received) + " bytes): " + hex);
+            if (!state.reply_decoded) {
+                for (int i = 0; i < received && state.reply_prefix_size < state.reply_prefix.size(); ++i)
+                    state.reply_prefix[state.reply_prefix_size++] = buffer[static_cast<std::size_t>(i)];
+                if (state.reply_prefix_size == 2) {
+                    const std::uint16_t code = static_cast<std::uint16_t>(state.reply_prefix[0]) |
+                                               (static_cast<std::uint16_t>(state.reply_prefix[1]) << 8);
+                    const char* message = nullptr;
+                    switch (code) {
+                    case 0x4701: message = "RTS DSP: відмова — ім'я диспетчера вже зайняте."; break;
+                    case 0x4702: message = "RTS DSP: відмова — сервер не приймає нових диспетчерів."; break;
+                    case 0x4703: message = "RTS DSP: відмова — повторні або дубльовані початкові дані."; break;
+                    case 0x4704: message = "RTS DSP: відмова — помилка або несумісна версія рушія."; break;
+                    case 0x4705: message = "RTS DSP: відмова — несумісний мережевий протокол."; break;
+                    default: break;
+                    }
+                    state.reply_decoded = true;
+                    if (message) {
+                        state.status = message;
+                        log_line(message);
+                    } else {
+                        char code_text[48]{};
+                        std::snprintf(code_text, sizeof(code_text), "RTS DSP: невідомий код початкової відповіді 0x%04X", code);
+                        log_line(code_text);
+                    }
+                }
+            }
             continue;
         }
         if (received == 0) {
