@@ -64,6 +64,8 @@ if(WIN32)
     file(WRITE "${_openrts_arm_main}" "${_openrts_arm_main_text}")
     endif()
 
+    # Resolve the fetched upstream source before patching its remembered-route startup path.
+    set(_openrts_workplace_source "${openrts_0751_SOURCE_DIR}/dispatch/src/workplace.cpp")
     # Do not synchronously rebuild the previously selected RTS route in Workplace::open().
     # That runs before the ARM window and its independent RTS DSP connection are created.
     # Route loading remains available from the route picker, which uses the background worker.
