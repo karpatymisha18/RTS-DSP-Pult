@@ -27,6 +27,28 @@ if(WIN32)
     )
     FetchContent_MakeAvailable(openrts_0751)
 
+    # Add the RTS DSP protocol as a second, independent TCP backend in the ARM window.
+    target_sources(openrts_arm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/arm/rts_dsp_panel.cpp")
+    target_include_directories(openrts_arm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/arm")
+    target_link_libraries(openrts_arm PRIVATE ws2_32)
+
+    set(_openrts_arm_main "${openrts_0751_SOURCE_DIR}/arm/src/main.cpp")
+    file(READ "${_openrts_arm_main}" _openrts_arm_main_text)
+    set(_openrts_arm_include_anchor "#include \"sound.hpp\"\\n")
+    set(_openrts_arm_include_replacement "#include \"sound.hpp\"\\n#include \"rts_dsp_panel.hpp\"\\n")
+    string(FIND "${_openrts_arm_main_text}" "${_openrts_arm_include_anchor}" _openrts_arm_include_at)
+    if(_openrts_arm_include_at EQUAL -1)
+      message(FATAL_ERROR "OpenRTS 0.75.1 ARM source include integration point was not found")
+    endif()
+    string(REPLACE "${_openrts_arm_include_anchor}" "${_openrts_arm_include_replacement}" _openrts_arm_main_text "${_openrts_arm_main_text}")
+    set(_openrts_arm_frame_anchor "            const bool open = sim ? sim->frame(now, capturing && !live ? 0.0 : now - last, capturing && !live) : demo->frame(now, capturing);\\n")
+    set(_openrts_arm_frame_replacement "            const bool open = sim ? sim->frame(now, capturing && !live ? 0.0 : now - last, capturing && !live) : demo->frame(now, capturing);\\n            if (sim && !capturing) arm::draw_rts_dsp_panel();\\n")
+    string(FIND "${_openrts_arm_main_text}" "${_openrts_arm_frame_anchor}" _openrts_arm_frame_at)
+    if(_openrts_arm_frame_at EQUAL -1)
+      message(FATAL_ERROR "OpenRTS 0.75.1 ARM frame integration point was not found")
+    endif()
+    string(REPLACE "${_openrts_arm_frame_anchor}" "${_openrts_arm_frame_replacement}" _openrts_arm_main_text "${_openrts_arm_main_text}")
+
     # The upstream ARM already knows how to enumerate and parse real routes.
     # Give it the MSTS/RTS installation discovered from the Windows registry
     # when the operator has not supplied an explicit route root.
