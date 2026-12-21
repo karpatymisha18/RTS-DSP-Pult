@@ -151,6 +151,15 @@ void service_socket() {
         state.status = "TCP підключено; надіслано handshake 0x4500";
         state.tx = initial_packet();
         state.tx_offset = 0;
+        {
+            std::string bytes;
+            char octet[4]{};
+            for (const unsigned char byte : state.tx) {
+                std::snprintf(octet, sizeof(octet), "%02X ", byte);
+                bytes += octet;
+            }
+            log_line("RTS DSP TX (" + std::to_string(state.tx.size()) + " bytes): " + bytes);
+        }
         log_line("RTS DSP: TCP connected; sending 0x4500 / protocol 101");
     }
 
@@ -195,7 +204,7 @@ void service_socket() {
                     case 0x4702: message = "RTS DSP: відмова — сервер не приймає нових диспетчерів."; break;
                     case 0x4703: message = "RTS DSP: відмова — повторні або дубльовані початкові дані."; break;
                     case 0x4704: message = "RTS DSP: відмова — помилка або несумісна версія рушія."; break;
-                    case 0x4705: message = "RTS DSP: відмова — несумісний мережевий протокол."; break;
+                    case 0x4705: message = "RTS DSP: відмова — сервер отримав версію протоколу, відмінну від 101 (0x4705)."; break;
                     default: break;
                     }
                     state.reply_decoded = true;
