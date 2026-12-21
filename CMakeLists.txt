@@ -193,6 +193,44 @@ void route_trace(const char* stage) {
     file(WRITE "${_openrts_route_source}" "${_openrts_route_source_text}")
     endif()
 
+    # Instrument the route-line builder to isolate the failing derivation stage.
+    set(_openrts_route_line_source "${openrts_0751_SOURCE_DIR}/signalling/route/route_line.cpp")
+    file(READ "${_openrts_route_line_source}" _openrts_route_line_text)
+    if(NOT _openrts_route_line_text MATCHES "RTS-DSP-Pult route-line diagnostics")
+      string(REPLACE "#include <cstdio>\n" "#include <cstdio>\n#include <fstream> // RTS-DSP-Pult route-line diagnostics\n#include <filesystem>\n" _openrts_route_line_text "${_openrts_route_line_text}")
+      set(_openrts_line_trace_anchor "namespace {\n")
+      set(_openrts_line_trace_replacement [=[
+namespace {
+void route_line_trace(const char* stage) {
+    std::error_code ec;
+    const auto dir = std::filesystem::temp_directory_path(ec);
+    if (ec) return;
+    std::ofstream log(dir / "RTS-DSP-Pult-route-load.log", std::ios::app);
+    if (log) { log << stage << '\\n'; log.flush(); }
+}
+]=])
+      string(REPLACE "${_openrts_line_trace_anchor}" "${_openrts_line_trace_replacement}" _openrts_route_line_text "${_openrts_route_line_text}")
+      string(REPLACE "    line->track = route_track(network, database);\n    line->stations = derive_stations(line->track, network, database);"
+        "    route_line_trace(\"build_route_line: route_track begin\");\n    line->track = route_track(network, database);\n    route_line_trace(\"build_route_line: route_track end\");\n    route_line_trace(\"build_route_line: derive_stations begin\");\n    line->stations = derive_stations(line->track, network, database);\n    route_line_trace(\"build_route_line: derive_stations end\");"
+        _openrts_route_line_text "${_openrts_route_line_text}")
+      string(REPLACE "    line->diagrams.resize(line->stations.stations.size());"
+        "    route_line_trace(\"build_route_line: diagrams begin\");\n    line->diagrams.resize(line->stations.stations.size());"
+        _openrts_route_line_text "${_openrts_route_line_text}")
+      string(REPLACE "        auto& d = line->diagrams[i];"
+        "        route_line_trace(\"build_route_line: diagram station begin\");\n        auto& d = line->diagrams[i];"
+        _openrts_route_line_text "${_openrts_route_line_text}")
+      string(REPLACE "            d.made = true;"
+        "            d.made = true;\n            route_line_trace(\"build_route_line: diagram station end\");"
+        _openrts_route_line_text "${_openrts_route_line_text}")
+      string(REPLACE "    line->diagrams_ms = since(t0);"
+        "    line->diagrams_ms = since(t0);\n    route_line_trace(\"build_route_line: diagrams end\");"
+        _openrts_route_line_text "${_openrts_route_line_text}")
+      string(REPLACE "    line->names = route_names(line->stations, line->diagrams, edits);\n    auto built = build_route(line->track, line->stations, line->names, options);"
+        "    route_line_trace(\"build_route_line: route_names begin\");\n    line->names = route_names(line->stations, line->diagrams, edits);\n    route_line_trace(\"build_route_line: route_names end\");\n    route_line_trace(\"build_route_line: build_route begin\");\n    auto built = build_route(line->track, line->stations, line->names, options);\n    route_line_trace(\"build_route_line: build_route end\");"
+        _openrts_route_line_text "${_openrts_route_line_text}")
+      file(WRITE "${_openrts_route_line_source}" "${_openrts_route_line_text}")
+    endif()
+
     # Route parsing runs on a worker thread. Keep this integration tolerant of
     # harmless upstream formatting changes: replace only the stable call expression.
     set(_openrts_workplace_source "${openrts_0751_SOURCE_DIR}/dispatch/src/workplace.cpp")
