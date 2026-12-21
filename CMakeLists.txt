@@ -32,6 +32,9 @@ if(WIN32)
     target_include_directories(openrts_arm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/arm")
     target_link_libraries(openrts_arm PRIVATE ws2_32)
 
+    set(_openrts_arm_main "${openrts_0751_SOURCE_DIR}/arm/src/main.cpp")
+    file(READ "${_openrts_arm_main}" _openrts_arm_main_text)
+
     set(_openrts_arm_include_anchor "#include \"sound.hpp\"\n")
     set(_openrts_arm_include_replacement "#include \"sound.hpp\"\n#include \"rts_dsp_panel.hpp\"\n")
     string(FIND "${_openrts_arm_main_text}" "${_openrts_arm_include_anchor}" _openrts_arm_include_at)
