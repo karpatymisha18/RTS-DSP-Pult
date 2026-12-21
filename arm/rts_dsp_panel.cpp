@@ -95,9 +95,9 @@ void begin_connect() {
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_protocol = IPPROTO_TCP;
     ADDRINFOW* addresses = nullptr;
-    if (GetAddrInfoW(std::wstring(state.host.data(), state.host.data() + strnlen_s(state.host.data(), state.host.size())).c_str(),
-                     std::wstring(state.port.data(), state.port.data() + strnlen_s(state.port.data(), state.port.size())).c_str(),
-                     &hints, &addresses) != 0) {
+    const std::wstring host(state.host.data());
+    const std::wstring port(state.port.data());
+    if (GetAddrInfoW(host.c_str(), port.c_str(), &hints, &addresses) != 0) {
         state.status = "Не вдалося знайти сервер";
         return;
     }
