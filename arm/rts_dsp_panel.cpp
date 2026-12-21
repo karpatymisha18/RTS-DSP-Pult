@@ -93,14 +93,12 @@ void begin_connect() {
         state.winsock = true;
     }
 
-    ADDRINFOW hints{};
+    ADDRINFOA hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_protocol = IPPROTO_TCP;
-    ADDRINFOW* addresses = nullptr;
-    const std::wstring host(state.host.data());
-    const std::wstring port(state.port.data());
-    if (GetAddrInfoW(host.c_str(), port.c_str(), &hints, &addresses) != 0) {
+    ADDRINFOA* addresses = nullptr;
+    if (GetAddrInfoA(state.host.data(), state.port.data(), &hints, &addresses) != 0) {
         state.status = "Не вдалося знайти сервер";
         return;
     }
@@ -116,7 +114,7 @@ void begin_connect() {
         closesocket(candidate);
         candidate = INVALID_SOCKET;
     }
-    FreeAddrInfoW(addresses);
+    FreeAddrInfoA(addresses);
     if (candidate == INVALID_SOCKET) {
         state.status = "TCP-підключення не вдалося";
         return;
