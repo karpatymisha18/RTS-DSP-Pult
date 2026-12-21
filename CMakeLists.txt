@@ -206,7 +206,7 @@ void route_line_trace(const char* stage) {
     const auto dir = std::filesystem::temp_directory_path(ec);
     if (ec) return;
     std::ofstream log(dir / "RTS-DSP-Pult-route-load.log", std::ios::app);
-    if (log) { log << stage << '\\n'; log.flush(); }
+    if (log) { log << stage << '\n'; log.flush(); }
 }
 ]=])
       string(REPLACE "${_openrts_line_trace_anchor}" "${_openrts_line_trace_replacement}" _openrts_route_line_text "${_openrts_route_line_text}")
