@@ -88,10 +88,10 @@ if(WIN32)
 
     # Route parser breadcrumbs survive a native crash and identify the last entered stage.
     if(NOT _openrts_route_source_text MATCHES "RTS-DSP-Pult route diagnostics")
-      set(_openrts_diag_include_anchor "#include <chrono>\\n")
-      set(_openrts_diag_include_replacement "#include <chrono>\\n#include <fstream> // RTS-DSP-Pult route diagnostics\\n")
+      set(_openrts_diag_include_anchor "#include <chrono>\n")
+      set(_openrts_diag_include_replacement "#include <chrono>\n#include <fstream> // RTS-DSP-Pult route diagnostics\n")
       string(REPLACE "${_openrts_diag_include_anchor}" "${_openrts_diag_include_replacement}" _openrts_route_source_text "${_openrts_route_source_text}")
-      set(_openrts_diag_helper_anchor "namespace {\\n")
+      set(_openrts_diag_helper_anchor "namespace {\n")
       set(_openrts_diag_helper_replacement [=[
 namespace {
 void route_trace(const char* stage) {
@@ -99,7 +99,7 @@ void route_trace(const char* stage) {
     const auto dir = fs::temp_directory_path(ec);
     if (ec) return;
     std::ofstream log(dir / "RTS-DSP-Pult-route-load.log", std::ios::app);
-    if (log) { log << stage << '\\n'; log.flush(); }
+    if (log) { log << stage << '\n'; log.flush(); }
 }
 ]=])
       string(REPLACE "${_openrts_diag_helper_anchor}" "${_openrts_diag_helper_replacement}" _openrts_route_source_text "${_openrts_route_source_text}")
