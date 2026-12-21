@@ -81,6 +81,49 @@ if(WIN32)
       string(REPLACE "    // Or the route that was open last, with the seat taken there (the game's folder moved away: the\n" "    // RTS-DSP-Pult deferred route restore: keep startup responsive; choose the route from the UI.\n    // Or the route that was open last, with the seat taken there (the game's folder moved away: the\n" _openrts_workplace_text "${_openrts_workplace_text}")
       file(WRITE "${_openrts_workplace_source}" "${_openrts_workplace_text}")
     endif()
+
+    # Leave a flushed breadcrumb trail if a native route parser crashes (including access violations).
+    # The last completed stage is written to the system temp directory.
+    if(NOT _openrts_route_source_text MATCHES "RTS-DSP-Pult route diagnostics")
+      set(_openrts_diag_include_anchor "#include <chrono>\n")
+      set(_openrts_diag_include_replacement "#include <chrono>\n#include <fstream> // RTS-DSP-Pult route diagnostics\n")
+      string(REPLACE "\${_openrts_diag_include_anchor}" "\${_openrts_diag_include_replacement}" _openrts_route_source_text "\${_openrts_route_source_text}")
+      set(_openrts_diag_helper_anchor "namespace {\n")
+      set(_openrts_diag_helper_replacement [=[
+namespace {
+void route_trace(const char* stage) {
+    std::error_code ec;
+    const auto dir = fs::temp_directory_path(ec);
+    if (ec) return;
+    std::ofstream log(dir / "RTS-DSP-Pult-route-load.log", std::ios::app);
+    if (log) { log << stage << '\n'; log.flush(); }
+}
+]=])
+      string(REPLACE "\${_openrts_diag_helper_anchor}" "\${_openrts_diag_helper_replacement}" _openrts_route_source_text "\${_openrts_route_source_text}")
+      set(_openrts_diag_stages
+        "sim::LineResult out;|sim::LineResult out;\n    route_trace(\"open_route: entered\");\n"
+        "core::Vfs vfs;|route_trace(\"open_route: mounting installation\");\n    core::Vfs vfs;\n"
+        "vfs.build_index();|vfs.build_index();\n    route_trace(\"open_route: VFS index built\");\n"
+        "const auto network = path ? simulation::TrackNetwork::load(vfs, *path, &error) : nullptr;|route_trace(\"open_route: TrackNetwork::load begin\");\n    const auto network = path ? simulation::TrackNetwork::load(vfs, *path, &error) : nullptr;\n    route_trace(\"open_route: TrackNetwork::load end\");\n"
+        "const auto database = formats::load_route_database(vfs, *path);|route_trace(\"open_route: .rtsdb load begin\");\n    const auto database = formats::load_route_database(vfs, *path);\n    route_trace(\"open_route: .rtsdb load end\");\n"
+        "auto built = sg::build_route_line(*network, database);|route_trace(\"open_route: build_route_line begin\");\n    auto built = sg::build_route_line(*network, database);\n    route_trace(\"open_route: build_route_line end\");\n"
+        "auto files = sg::console_files(*built.line, route, core::fold_case(route), sg::RouteBuildOptions{}.search);|route_trace(\"open_route: console_files begin\");\n    auto files = sg::console_files(*built.line, route, core::fold_case(route), sg::RouteBuildOptions{}.search);\n    route_trace(\"open_route: console_files end\");\n"
+        "auto loaded = sim::load_line(std::move(texts));|route_trace(\"open_route: sim::load_line begin\");\n    auto loaded = sim::load_line(std::move(texts));\n    route_trace(\"open_route: sim::load_line end\");\n"
+        "const auto definition = formats::load_route_definition(vfs, *path);|route_trace(\"open_route: route definition begin\");\n    const auto definition = formats::load_route_definition(vfs, *path);\n    route_trace(\"open_route: route definition end\");\n"
+        "auto imported = timetables::import_rts_activities(vfs, *path, names);|route_trace(\"open_route: activity import begin\");\n        auto imported = timetables::import_rts_activities(vfs, *path, names);\n        route_trace(\"open_route: activity import end\");\n"
+        "out.line = std::move(line);|out.line = std::move(line);\n    route_trace(\"open_route: completed\");\n")
+      foreach(_entry IN LISTS _openrts_diag_stages)
+        string(REPLACE "|" ";" _parts "\${_entry}")
+        list(GET _parts 0 _anchor)
+        list(GET _parts 1 _replacement)
+        string(FIND "\${_openrts_route_source_text}" "\${_anchor}" _at)
+        if(NOT _at EQUAL -1)
+          string(REPLACE "\${_anchor}" "\${_replacement}" _openrts_route_source_text "\${_openrts_route_source_text}")
+        endif()
+      endforeach()
+      file(WRITE "\${_openrts_route_source}" "\${_openrts_route_source_text}")
+    endif()
+
     # Read the route's .rtst with the official format reader as part of route loading.
     set(_openrts_route_source "${openrts_0751_SOURCE_DIR}/arm/src/route_source.cpp")
     file(READ "${_openrts_route_source}" _openrts_route_source_text)
