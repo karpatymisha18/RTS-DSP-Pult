@@ -135,6 +135,46 @@ if(WIN32)
       file(WRITE "${_openrts_workplace_source}" "${_openrts_workplace_text}")
     endif()
 
+    # Keep a route-start failure inside the ARM instead of unwinding through
+    # the ImGui frame loop. The worker already converts parser exceptions;
+    # this also covers timetable/simulator construction after route selection.
+    file(READ "${_openrts_workplace_source}" _openrts_workplace_text)
+    if(NOT _openrts_workplace_text MATCHES "RTS-DSP-Pult guarded route start")
+      set(_openrts_start_route_anchor [=[    void start_route() {
+        if (!route_built) return;
+        const auto built = std::move(*route_built);
+        route_built.reset();
+        route_open = false;
+        take_route(built.line.line, built.note, route_seat);
+    }]=])
+      set(_openrts_start_route_replacement [=[    void start_route() {
+        if (!route_built) return;
+        const auto built = std::move(*route_built);
+        route_built.reset();
+        route_open = false;
+        // RTS-DSP-Pult guarded route start
+        try {
+            if (!built.line.line || !built.line.line->infra)
+                throw std::runtime_error("route has no valid infrastructure");
+            take_route(built.line.line, built.note, route_seat);
+        } catch (const std::exception& e) {
+            route_error = std::string("Cannot start selected route: ") + e.what();
+            route_open = true;
+            say(route_error, Tone::error);
+        } catch (...) {
+            route_error = "Cannot start selected route: unknown error";
+            route_open = true;
+            say(route_error, Tone::error);
+        }
+    }]=])
+      string(FIND "${_openrts_workplace_text}" "${_openrts_start_route_anchor}" _openrts_start_route_at)
+      if(_openrts_start_route_at EQUAL -1)
+        message(FATAL_ERROR "OpenRTS 0.75.1 start_route integration point was not found")
+      endif()
+      string(REPLACE "${_openrts_start_route_anchor}" "${_openrts_start_route_replacement}" _openrts_workplace_text "${_openrts_workplace_text}")
+      file(WRITE "${_openrts_workplace_source}" "${_openrts_workplace_text}")
+    endif()
+
     # Do not let a malformed route result reach the station picker or simulator.
     file(READ "${_openrts_workplace_source}" _openrts_workplace_text)
     if(NOT _openrts_workplace_text MATCHES "route result has no infrastructure")
