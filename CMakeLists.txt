@@ -26,6 +26,20 @@ if(WIN32)
       GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(openrts_0751)
+
+    # The upstream ARM already knows how to enumerate and parse real routes.
+    # Give it the MSTS/RTS installation discovered from the Windows registry
+    # when the operator has not supplied an explicit route root.
+    set(_openrts_arm_main "${openrts_0751_SOURCE_DIR}/arm/src/main.cpp")
+    file(READ "${_openrts_arm_main}" _openrts_arm_main_text)
+    set(_openrts_arm_anchor "            options.routes.list = arm::list_routes;\n            options.routes.open = arm::open_route;\n")
+    set(_openrts_arm_replacement "            options.routes.list = arm::list_routes;\n            options.routes.open = arm::open_route;\n            if (options.route_root.empty()) {\n                if (const auto registered = core::registered_installation())\n                    options.route_root = *registered;\n            }\n")
+    string(FIND "${_openrts_arm_main_text}" "${_openrts_arm_anchor}" _openrts_arm_anchor_at)
+    if(_openrts_arm_anchor_at EQUAL -1)
+      message(FATAL_ERROR "OpenRTS 0.75.1 ARM route-root integration point was not found")
+    endif()
+    string(REPLACE "${_openrts_arm_anchor}" "${_openrts_arm_replacement}" _openrts_arm_main_text "${_openrts_arm_main_text}")
+    file(WRITE "${_openrts_arm_main}" "${_openrts_arm_main_text}")
   endif()
 else()
   message(FATAL_ERROR "RTS-DSP-Pult and the native OpenRTS ARM currently target Windows.")
