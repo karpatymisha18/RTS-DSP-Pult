@@ -177,6 +177,22 @@ if(WIN32)
                 say(route_error, Tone::error);
                 return;
             }
+            // A DSP desk indexes the line's station layouts by infrastructure station ID.
+            // Reject incomplete route results before they can reach LocalSession/Desk.
+            if (built.line.line->infra->stations.empty() ||
+                built.line.line->stations.size() != built.line.line->infra->stations.size()) {
+                route_error = "Cannot start selected route: station infrastructure/layout data is empty or inconsistent.";
+                route_open = true;
+                say(route_error, Tone::error);
+                return;
+            }
+            if (route_seat[0] == 0 ||
+                built.line.line->infra->station(route_seat) == signalling::StationId::none) {
+                route_error = "Cannot start selected route: the selected DSP station is not present in the route.";
+                route_open = true;
+                say(route_error, Tone::error);
+                return;
+            }
             take_route(built.line.line, built.note, route_seat);
         } catch (const std::exception& e) {
             route_error = std::string("Cannot start selected route: ") + e.what();
