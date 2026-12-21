@@ -113,8 +113,20 @@ if(WIN32)
     # in WorkplaceOptions.
     file(READ "${_openrts_workplace_source}" _openrts_workplace_text)
     if(NOT _openrts_workplace_text MATCHES "RTS-DSP-Pult route root initialization")
-      set(_openrts_route_root_anchor "    impl->options = options;\\n    impl->fonts = fonts;\\n")
-      set(_openrts_route_root_replacement "    impl->options = options;\\n    // RTS-DSP-Pult route root initialization\\n    if (!options.route_root.empty()) {\\n        const auto root_text = utf8(options.route_root);\\n        std::snprintf(impl->route_root, sizeof(impl->route_root), \\\"%s\\\", root_text.c_str());\\n    } else if (!options.layouts.empty()) {\\n        if (const auto saved_root = read_file(options.layouts / \\\"rts-root.txt\\\"))\\n            std::snprintf(impl->route_root, sizeof(impl->route_root), \\\"%s\\\", saved_root->c_str());\\n    }\\n    impl->fonts = fonts;\\n")
+      set(_openrts_route_root_anchor [=[    impl->options = options;
+    impl->fonts = fonts;
+]=])
+      set(_openrts_route_root_replacement [=[    impl->options = options;
+    // RTS-DSP-Pult route root initialization
+    if (!options.route_root.empty()) {
+        const auto root_text = utf8(options.route_root);
+        std::snprintf(impl->route_root, sizeof(impl->route_root), "%s", root_text.c_str());
+    } else if (!options.layouts.empty()) {
+        if (const auto saved_root = read_file(options.layouts / "rts-root.txt"))
+            std::snprintf(impl->route_root, sizeof(impl->route_root), "%s", saved_root->c_str());
+    }
+    impl->fonts = fonts;
+]=])
       string(FIND "${_openrts_workplace_text}" "${_openrts_route_root_anchor}" _openrts_route_root_at)
       if(_openrts_route_root_at EQUAL -1)
         message(FATAL_ERROR "OpenRTS 0.75.1 Workplace initialization point was not found")
@@ -133,8 +145,13 @@ if(WIN32)
         message(FATAL_ERROR "OpenRTS 0.75.1 route result validation point was not found")
       endif()
       string(REPLACE "${_openrts_route_result_anchor}" "${_openrts_route_result_replacement}" _openrts_workplace_text "${_openrts_workplace_text}")
-      set(_openrts_route_invalid_anchor "                route_open = true;\\n            } else if (simulator && !on_line && done.line.line && done.line.line->infra) {")
-      set(_openrts_route_invalid_replacement "                route_open = true;\\n            } else if (done.line.ok()) {\\n                route_error = \\\"Route load returned no infrastructure; check the route's .tdb/.rtsdb data.\\\";\\n                route_open = true;\\n            } else if (simulator && !on_line && done.line.line && done.line.line->infra) {")
+      set(_openrts_route_invalid_anchor [=[                route_open = true;
+            } else if (simulator && !on_line && done.line.line && done.line.line->infra) {]=])
+      set(_openrts_route_invalid_replacement [=[                route_open = true;
+            } else if (done.line.ok() && (!done.line.line || !done.line.line->infra)) {
+                route_error = "Route load returned no infrastructure; check the route's .tdb/.rtsdb data.";
+                route_open = true;
+            } else if (simulator && !on_line && done.line.line && done.line.line->infra) {]=])
       string(FIND "${_openrts_workplace_text}" "${_openrts_route_invalid_anchor}" _openrts_route_invalid_at)
       if(_openrts_route_invalid_at EQUAL -1)
         message(FATAL_ERROR "OpenRTS 0.75.1 invalid route result fallback point was not found")
