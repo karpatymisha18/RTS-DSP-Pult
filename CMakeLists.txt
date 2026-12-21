@@ -92,13 +92,13 @@ if(WIN32)
     file(WRITE "${_openrts_route_source}" "${_openrts_route_source_text}")
     endif()
 
-    # Route parsing runs on a worker thread. Convert malformed/unsupported route
-    # data exceptions into a visible route error instead of terminating the ARM.
+    # Route parsing runs on a worker thread. Keep this integration tolerant of
+    # harmless upstream formatting changes: replace only the stable call expression.
     set(_openrts_workplace_source "${openrts_0751_SOURCE_DIR}/dispatch/src/workplace.cpp")
     file(READ "${_openrts_workplace_source}" _openrts_workplace_text)
     if(NOT _openrts_workplace_text MATCHES "RTS route load exception")
-      set(_openrts_route_job_anchor "            job.line = open(root, name, job.note);\\n")
-      set(_openrts_route_job_replacement "            try {\\n                job.line = open(root, name, job.note);\\n            } catch (const std::exception& e) {\\n                job.line.error = std::string(\\"RTS route load exception: \\") + e.what();\\n            } catch (...) {\\n                job.line.error = \\"RTS route load exception: unknown error\\";\\n            }\\n")
+      set(_openrts_route_job_anchor "job.line = open(root, name, job.note);")
+      set(_openrts_route_job_replacement "try {\n                job.line = open(root, name, job.note);\n            } catch (const std::exception& e) {\n                job.line.error = std::string(\"RTS route load exception: \" ) + e.what();\n            } catch (...) {\n                job.line.error = \"RTS route load exception: unknown error\";\n            }")
       string(FIND "${_openrts_workplace_text}" "${_openrts_route_job_anchor}" _openrts_route_job_at)
       if(_openrts_route_job_at EQUAL -1)
         message(FATAL_ERROR "OpenRTS 0.75.1 route worker integration point was not found")
